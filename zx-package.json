@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "name": "waozi-apps/taskmgr",
+  "name": "waozi/taskmgr",
   "description": "Task Manager guest and Linux system monitor provider",
   "entries": {
     "taskmgr": { "source": "src/app.tsx", "kind": "app" }
