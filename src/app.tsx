@@ -1,4 +1,4 @@
-import { service, signal, viewport } from "ziran";
+import { close, service, signal, viewport } from "ziran";
 import { Menu } from "ziran/mui/menu";
 import type { MenuItem } from "ziran/mui/menu";
 import { Tabs, TabPanel } from "ziran/mui/tabs";
@@ -6,7 +6,6 @@ import { Dialog, DialogActions, DialogBody } from "ziran/ui/dialog";
 import { VirtualList } from "ziran/ui/virtual-list";
 import type { KeyEvent } from "ziran";
 import {
-  descendants,
   fixed,
   gpuShare,
   memoryText,
@@ -14,7 +13,8 @@ import {
   parseSnapshot,
   processId,
   rowsFor,
-  timeText
+  timeText,
+  windowMembers
 } from "./model";
 import type { Application, Column, Graphics, Process, Row, Snapshot } from "./model";
 import "./taskmgr.css";
@@ -27,6 +27,11 @@ const grouped = signal(true);
 const column = signal<Column>("memory");
 const descending = signal(true);
 const every = signal(1000);
+const confirming = signal(true);
+const kernelTimes = signal(true);
+const commitPeak = signal(0);
+let standalone = false;
+let tabChosen = false;
 const sample = signal<Snapshot | undefined>(undefined);
 
 interface Reading {
@@ -87,6 +92,9 @@ function refresh(): void {
     return;
   }
   sample.value = next;
+  if (next.commit > commitPeak.value) {
+    commitPeak.value = next.commit;
+  }
   const recent: Reading[] = [];
   for (let i = Math.max(0, history.value.length - 59); i < history.value.length; i++) {
     recent.push(history.value[i]);
@@ -104,7 +112,18 @@ function refresh(): void {
   showRows();
 }
 
+export function runStandalone(): void {
+  standalone = true;
+}
+
 function frame(): boolean {
+  if (!tabChosen) {
+    tabChosen = true;
+    const tab = command("tab");
+    if (tab === "applications" || tab === "processes" || tab === "performance") {
+      active.value = tab;
+    }
+  }
   const now = Date.now();
   if (last === 0 || (every.value > 0 && (now < last || now - last >= every.value))) {
     refresh();
@@ -207,8 +226,26 @@ function confirmEnd(): void {
   const members = selectedProcesses();
   if (members.length > 0) {
     ending.value = members;
-    dialog.value = "end";
+    if (confirming.value) {
+      dialog.value = "end";
+    } else {
+      end();
+    }
   }
+}
+
+function endLabel(): string {
+  const groups = visible.value;
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i].id === selection.value && groups[i].members.length > 1) {
+      return "End Group";
+    }
+  }
+  return "End Process";
+}
+
+function endTitle(): string {
+  return ending.value.length > 1 ? "End Group" : "End Process";
 }
 
 function end(): void {
@@ -263,6 +300,12 @@ function selectItem(id: string): void {
     refresh();
   } else if (id === "group") {
     flipGroup();
+  } else if (id === "confirm") {
+    confirming.value = !confirming.value;
+  } else if (id === "kernel") {
+    kernelTimes.value = !kernelTimes.value;
+  } else if (id === "exit") {
+    close();
   } else if (id === "about") {
     dialog.value = "about";
   } else {
@@ -275,14 +318,30 @@ function selectItem(id: string): void {
 
 function menuBar() {
   const groups: { id: string; title: string; items: () => MenuItem[] }[] = [
-    { id: "file", title: "File", items: () => [{ id: "run", label: "Run New Task…" }] },
+    {
+      id: "file",
+      title: "File",
+      items: () =>
+        standalone
+          ? [
+              { id: "run", label: "Run New Task…" },
+              { id: "exit", label: "Exit Task Manager" }
+            ]
+          : [{ id: "run", label: "Run New Task…" }]
+    },
     {
       id: "options",
       title: "Options",
       items: () => [
         {
+          id: "confirm",
+          label: "Confirm Before Ending Processes",
+          kind: "checkbox",
+          checked: confirming.value
+        },
+        {
           id: "group",
-          label: "Group processes by image name",
+          label: "Group Processes",
           kind: "checkbox",
           checked: grouped.value
         }
@@ -312,7 +371,14 @@ function menuBar() {
           kind: "radio",
           checked: every.value === 4000
         },
-        { id: "0", label: "Paused", kind: "radio", checked: every.value === 0 }
+        { id: "0", label: "Paused", kind: "radio", checked: every.value === 0 },
+        { id: "separator", label: "", kind: "separator" },
+        {
+          id: "kernel",
+          label: "Show Kernel Times",
+          kind: "checkbox",
+          checked: kernelTimes.value
+        }
       ]
     },
     {
@@ -350,6 +416,10 @@ function keys(event: KeyEvent): boolean {
     const index =
       active.value === "applications" ? 0 : active.value === "processes" ? 1 : 2;
     move(sections[(index + (event.shiftKey ? 2 : 1)) % sections.length].id);
+    return true;
+  }
+  if (event.ctrlKey && (event.key === "1" || event.key === "2" || event.key === "3")) {
+    move(sections[Number(event.key) - 1].id);
     return true;
   }
   if (event.ctrlKey && event.key.toUpperCase() === "R") {
@@ -484,11 +554,39 @@ function Processes() {
           disabled={selectedProcesses().length === 0}
           onClick={confirmEnd}
         >
-          End Process
+          {endLabel()}
         </button>
       </div>
     </div>
   );
+}
+
+interface WindowTotals {
+  members: Process[];
+  cpu: number;
+  memory: number;
+  gpu: number;
+}
+
+function windowTotals(current: Snapshot, item: Application): WindowTotals {
+  const members = windowMembers(current.processes, current.windows, item.pid);
+  let cpu = 0;
+  let memory = 0;
+  for (let i = 0; i < current.processes.length; i++) {
+    if (current.processes[i].pid === item.pid) {
+      cpu += current.processes[i].cpu;
+      memory += current.processes[i].memory;
+    }
+  }
+  for (let i = 0; i < members.length; i++) {
+    cpu += members[i].cpu;
+    memory += members[i].memory;
+  }
+  return { members, cpu, memory, gpu: gpuShare(current, item.pid, members) };
+}
+
+function shareText(value: number): string {
+  return `${value < 10 ? fixed(value) : String(Math.round(value))}%`;
 }
 
 function Applications() {
@@ -498,6 +596,8 @@ function Applications() {
       <div className="taskmgr-line taskmgr-application taskmgr-columns">
         <p className="taskmgr-name">Task</p>
         <p className="taskmgr-pid">PID</p>
+        <p className="taskmgr-cpu">CPU</p>
+        <p className="taskmgr-memory">Memory</p>
         <p className="taskmgr-share" when={current !== undefined && current.gpuShares}>
           GPU
         </p>
@@ -506,10 +606,8 @@ function Applications() {
         {current !== undefined &&
           current.windows.map((item) => {
             const id = `window:${item.id}`;
-            const nested =
-              isExpanded(id) && current !== undefined
-                ? descendants(current.processes, item.pid)
-                : [];
+            const totals = windowTotals(current, item);
+            const nested = isExpanded(id) ? totals.members : [];
             return (
               <div key={id}>
                 <div
@@ -536,16 +634,15 @@ function Applications() {
                       {item.name}
                     </button>
                   </div>
-                  <p className="taskmgr-pid">{item.pid > 0 ? String(item.pid) : "—"}</p>
+                  <p className="taskmgr-pid">{item.pid > 0 ? String(item.pid) : "-"}</p>
+                  <p className="taskmgr-cpu">
+                    {item.pid > 0 ? `${fixed(totals.cpu)}%` : "-"}
+                  </p>
+                  <p className="taskmgr-memory">
+                    {item.pid > 0 ? memoryText(totals.memory) : "-"}
+                  </p>
                   <p className="taskmgr-share" when={current.gpuShares}>
-                    {fixed(
-                      gpuShare(
-                        current,
-                        item.pid,
-                        descendants(current.processes, item.pid)
-                      )
-                    )}
-                    %
+                    {item.pid > 0 ? shareText(totals.gpu) : "-"}
                   </p>
                 </div>
                 {nested.map((child) => (
@@ -555,6 +652,11 @@ function Applications() {
                   >
                     <p className="taskmgr-name">{child.name}</p>
                     <p className="taskmgr-pid">{child.pid}</p>
+                    <p className="taskmgr-cpu">{`${fixed(child.cpu)}%`}</p>
+                    <p className="taskmgr-memory">{memoryText(child.memory)}</p>
+                    <p className="taskmgr-share" when={current.gpuShares}>
+                      {shareText(current.gpu[String(child.pid)] ?? 0)}
+                    </p>
                   </div>
                 ))}
                 <p
@@ -659,9 +761,11 @@ function Performance() {
       <div className="taskmgr-charts">
         {graph(
           "CPU",
-          `${fixed(current.cpu)}% · ${fixed(current.kernel)}% kernel`,
+          kernelTimes.value
+            ? `${fixed(current.cpu)}% · ${fixed(current.kernel)}% kernel`
+            : `${fixed(current.cpu)}%`,
           (point) => point.cpu,
-          true
+          kernelTimes.value
         )}
         {graph(
           "Physical memory",
@@ -680,7 +784,7 @@ function Performance() {
           <div key={card.id} className="taskmgr-gpu">
             {graph(
               `GPU ${card.id}`,
-              card.busy === undefined ? "Unavailable" : `${card.busy}%`,
+              card.busy === undefined ? "n/a" : `${card.busy}%`,
               (point) => {
                 const item = graphicsFor(point, card.id);
                 return item === undefined ? undefined : item.busy;
@@ -689,7 +793,7 @@ function Performance() {
             {graph(
               `GPU memory ${card.id}`,
               card.total === 0
-                ? "Unavailable"
+                ? "n/a"
                 : `${memoryText(card.memory)} / ${memoryText(card.total)}`,
               (point) => {
                 const item = graphicsFor(point, card.id);
@@ -700,15 +804,31 @@ function Performance() {
             )}
           </div>
         ))}
+        <section className="taskmgr-chart">
+          <p>System</p>
+          <p>{`Logical CPUs: ${current.cores}`}</p>
+          <p>{`Processes: ${current.count}`}</p>
+          <p>{`Threads: ${threads}`}</p>
+        </section>
+        <section className="taskmgr-chart">
+          <p>Physical memory</p>
+          <p>{`Physical total: ${memoryText(current.total)}`}</p>
+          <p>{`Physical available: ${memoryText(current.total - current.memory)}`}</p>
+          <p>{`System cache: ${memoryText(current.cache)}`}</p>
+        </section>
+        <section className="taskmgr-chart">
+          <p>Commit charge</p>
+          <p>{`Commit total: ${memoryText(current.commit)}`}</p>
+          <p>{`Commit limit: ${memoryText(current.commitLimit)}`}</p>
+          <p>{`Commit peak: ${memoryText(commitPeak.value)}`}</p>
+        </section>
+        <section className="taskmgr-chart">
+          <p>Kernel memory</p>
+          <p>{`Kernel total: ${memoryText(current.kernelPaged + current.kernelNonpaged)}`}</p>
+          <p>{`Kernel paged: ${memoryText(current.kernelPaged)}`}</p>
+          <p>{`Kernel nonpaged: ${memoryText(current.kernelNonpaged)}`}</p>
+        </section>
       </div>
-      <dl className="taskmgr-totals">
-        <dt>Logical CPUs</dt>
-        <dd>{current.cores}</dd>
-        <dt>Processes</dt>
-        <dd>{current.count}</dd>
-        <dt>Threads</dt>
-        <dd>{threads}</dd>
-      </dl>
       <p when={current.graphics.length === 0} className="taskmgr-empty">
         GPU and video memory counters are unavailable.
       </p>
@@ -759,12 +879,12 @@ function Dialogs() {
       <Dialog
         id="taskmgr-end"
         open={() => dialog.value === "end"}
-        label={() => "End Process"}
+        label={endTitle}
         width={() => 440}
         onCancel={dismiss}
       >
         <DialogBody>
-          <h2>End Process</h2>
+          <h2>{endTitle()}</h2>
           <p>
             {ending.value.length === 1
               ? `End ${ending.value[0].name} (PID ${ending.value[0].pid})?`
@@ -775,7 +895,7 @@ function Dialogs() {
         <DialogActions>
           <button onClick={dismiss}>Cancel</button>
           <button className="taskmgr-danger" onClick={end}>
-            End Process
+            {endTitle()}
           </button>
         </DialogActions>
       </Dialog>
@@ -790,7 +910,8 @@ function Dialogs() {
           <h2>Task Manager</h2>
           <p>Monitor applications, processes, and system performance.</p>
           <p>
-            Ctrl+Tab and Ctrl+Shift+Tab change tabs. F5 refreshes the list. Ctrl+R opens
+            Ctrl+1, Ctrl+2 and Ctrl+3 open Applications, Processes and Performance;
+            Ctrl+Tab and Ctrl+Shift+Tab cycle tabs. F5 refreshes the list. Ctrl+R opens
             Run New Task.
           </p>
         </DialogBody>

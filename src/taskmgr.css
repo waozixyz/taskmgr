@@ -10,8 +10,7 @@
 }
 .taskmgr-menu,
 .taskmgr-toolbar,
-.taskmgr-actions,
-.taskmgr-totals {
+.taskmgr-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -88,24 +87,24 @@
   padding-right: 12px;
 }
 .taskmgr-pid {
-  width: 100px;
+  width: 60px;
   flex: 0 0 auto;
   white-space: nowrap;
 }
 .taskmgr-cpu {
-  width: 64px;
+  width: 52px;
   flex: 0 0 auto;
 }
 .taskmgr-share {
-  width: 64px;
+  width: 48px;
   flex: 0 0 auto;
 }
 .taskmgr-seconds {
-  width: 86px;
+  width: 70px;
   flex: 0 0 auto;
 }
 .taskmgr-memory {
-  width: 98px;
+  width: 78px;
   flex: 0 0 auto;
 }
 .taskmgr-line button {
@@ -118,6 +117,7 @@
 .taskmgr-columns button,
 .taskmgr .taskmgr-row-name,
 .taskmgr .taskmgr-chevron {
+  appearance: none;
   border: 0;
   background: transparent;
   padding: 2px 0;
@@ -136,11 +136,11 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  min-width: 0;
-  flex: 1 1 auto;
+  min-width: 96px;
+  flex: 1 1 0;
 }
 .taskmgr .taskmgr-row-name {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -173,18 +173,19 @@
   padding: 6px 10px;
 }
 .taskmgr-charts {
+  flex: 0 0 auto;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 10px;
   padding: 10px;
 }
 .taskmgr-gpu {
   display: flex;
-  flex: 1 1 100%;
+  flex-direction: column;
   gap: 10px;
 }
 .taskmgr-chart {
-  flex: 1 1 40%;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -222,12 +223,4 @@
 }
 .taskmgr-kernel {
   background: var(--mui-warning-main);
-}
-.taskmgr-totals {
-  flex-wrap: wrap;
-  border-top: 1px solid var(--mui-divider);
-}
-.taskmgr-totals dd {
-  margin: 0 12px 0 0;
-  font-weight: bold;
 }

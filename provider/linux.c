@@ -31,6 +31,10 @@
 #define GPU_SAMPLES 1024
 #define GPU_IDLE_TICKS 10
 #define GPU_LINE 64
+#define DRM_ENGINES 16
+#define DRM_COUNTERS 1024
+#define DRM_CLIENTS 512
+#define WINDOW_LIMIT 1024
 
 extern char **environ;
 
@@ -66,12 +70,34 @@ typedef struct {
 } GpuHelper;
 
 typedef struct {
+  Count client, device, engine, busy, total;
+  int live;
+} DrmCounter;
+
+typedef struct {
+  Count client, device;
+  Count engines[DRM_ENGINES], busy[DRM_ENGINES], total[DRM_ENGINES],
+      capacity[DRM_ENGINES];
+  int count, has_client;
+} DrmClient;
+
+typedef struct {
+  DrmCounter counters[DRM_COUNTERS];
+  Count seen_clients[DRM_CLIENTS], seen_devices[DRM_CLIENTS];
+  int counter_count, seen_count, found;
+  long long previous_ms;
+} Drm;
+
+typedef struct {
   Process *previous;
   size_t count;
   Cpu cpu;
   long hz, cpus, page_kib;
   Display *display;
   GpuHelper gpu;
+  Drm drm;
+  int window_pids[WINDOW_LIMIT];
+  int window_count;
 } Monitor;
 
 static int read_process(int pid, long page_kib, Process *process) {
@@ -194,6 +220,275 @@ static void memory(FILE *output) {
   }
   fprintf(output, "\t%llu\t%llu\t%llu\t%llu", delta(total, available), total,
           delta(swap, free_swap), swap);
+}
+
+static void memory_details(FILE *output) {
+  FILE *file = fopen("/proc/meminfo", "r");
+  Count commit = 0, limit = 0, paged = 0, nonpaged = 0, cached = 0, buffers = 0;
+  char line[256];
+  while (file && fgets(line, sizeof line, file)) {
+    if (sscanf(line, "Committed_AS: %llu", &commit) == 1 ||
+        sscanf(line, "CommitLimit: %llu", &limit) == 1 ||
+        sscanf(line, "SReclaimable: %llu", &paged) == 1 ||
+        sscanf(line, "SUnreclaim: %llu", &nonpaged) == 1 ||
+        sscanf(line, "Cached: %llu", &cached) == 1) {
+      continue;
+    }
+    sscanf(line, "Buffers: %llu", &buffers);
+  }
+  if (file) {
+    fclose(file);
+  }
+  fprintf(output, "m\t%llu\t%llu\t%llu\t%llu\t%llu\n", commit, limit, paged, nonpaged,
+          cached + buffers);
+}
+
+static long long now_ms(void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int drm_field(const char *line, const char *prefix, char *name, size_t size,
+                     Count *value) {
+  size_t length = strlen(prefix);
+  if (strncmp(line, prefix, length)) {
+    return 0;
+  }
+  const char *colon = strchr(line + length, ':');
+  if (!colon || (size_t)(colon - line - length) >= size || colon == line + length) {
+    return 0;
+  }
+  memcpy(name, line + length, (size_t)(colon - line - length));
+  name[colon - line - length] = 0;
+  *value = strtoull(colon + 1, NULL, 10);
+  return 1;
+}
+
+static Count drm_name_key(const char *name) {
+  Count key = 1469598103934665603ull;
+  for (const unsigned char *at = (const unsigned char *)name; *at; at++) {
+    key = (key ^ *at) * 1099511628211ull;
+  }
+  return key;
+}
+
+static int drm_engine(DrmClient *client, const char *name) {
+  Count key = drm_name_key(name);
+  for (int i = 0; i < client->count; i++) {
+    if (client->engines[i] == key) {
+      return i;
+    }
+  }
+  if (client->count >= DRM_ENGINES) {
+    return -1;
+  }
+  int index = client->count++;
+  client->engines[index] = key;
+  client->busy[index] = client->total[index] = client->capacity[index] = 0;
+  return index;
+}
+
+static int drm_read(const char *path, DrmClient *client) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+  if (fd < 0) {
+    return 0;
+  }
+  char text[4096];
+  ssize_t size = read(fd, text, sizeof text - 1);
+  close(fd);
+  if (size <= 0) {
+    return 0;
+  }
+  text[size] = 0;
+  memset(client, 0, sizeof *client);
+  for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
+    char name[64];
+    Count value;
+    if (!strncmp(line, "drm-client-id:", 14)) {
+      client->client = strtoull(line + 14, NULL, 10);
+      client->has_client = 1;
+    } else if (!strncmp(line, "drm-pdev:", 9)) {
+      client->device = drm_name_key(line + 9 + strspn(line + 9, " \t"));
+    } else if (drm_field(line, "drm-engine-capacity-", name, sizeof name, &value)) {
+      int index = drm_engine(client, name);
+      if (index >= 0) {
+        client->capacity[index] = value;
+      }
+    } else if (drm_field(line, "drm-engine-", name, sizeof name, &value)) {
+      int index = drm_engine(client, name);
+      if (index >= 0) {
+        client->busy[index] = value;
+      }
+    } else if (drm_field(line, "drm-total-cycles-", name, sizeof name, &value)) {
+      int index = drm_engine(client, name);
+      if (index >= 0) {
+        client->total[index] = value;
+      }
+    } else if (drm_field(line, "drm-cycles-", name, sizeof name, &value)) {
+      int index = drm_engine(client, name);
+      if (index >= 0) {
+        client->busy[index] = value;
+      }
+    }
+  }
+  return client->has_client && client->count > 0;
+}
+
+static double drm_percent(Count busy_before, Count busy_now, Count total_before,
+                          Count total_now, long long elapsed_ms, Count capacity) {
+  if (busy_now < busy_before) {
+    return 0;
+  }
+  double busy = (double)(busy_now - busy_before), percent;
+  if (total_now > 0) {
+    if (total_now <= total_before) {
+      return 0;
+    }
+    percent = 100.0 * busy / (double)(total_now - total_before);
+  } else {
+    if (elapsed_ms <= 0) {
+      return 0;
+    }
+    percent =
+        100.0 * busy / ((double)elapsed_ms * 1e6 * (double)(capacity ? capacity : 1));
+  }
+  return percent > 100 ? 100 : percent;
+}
+
+static double drm_client_percent(Drm *drm, const DrmClient *client,
+                                 long long elapsed_ms) {
+  double best = -1;
+  for (int engine = 0; engine < client->count; engine++) {
+    int found = -1;
+    for (int i = 0; i < drm->counter_count; i++) {
+      DrmCounter *entry = drm->counters + i;
+      if (entry->client == client->client && entry->device == client->device &&
+          entry->engine == client->engines[engine]) {
+        found = i;
+        break;
+      }
+    }
+    if (found >= 0) {
+      DrmCounter *entry = drm->counters + found;
+      double percent =
+          drm_percent(entry->busy, client->busy[engine], entry->total,
+                      client->total[engine], elapsed_ms, client->capacity[engine]);
+      if (percent > best) {
+        best = percent;
+      }
+    } else if (drm->counter_count < DRM_COUNTERS) {
+      found = drm->counter_count++;
+    }
+    if (found >= 0) {
+      drm->counters[found] = (DrmCounter){client->client,          client->device,
+                                          client->engines[engine], client->busy[engine],
+                                          client->total[engine],   1};
+    }
+  }
+  return best;
+}
+
+static int drm_claim(Drm *drm, const DrmClient *client) {
+  for (int i = 0; i < drm->seen_count; i++) {
+    if (drm->seen_clients[i] == client->client &&
+        drm->seen_devices[i] == client->device) {
+      return 0;
+    }
+  }
+  if (drm->seen_count >= DRM_CLIENTS) {
+    return 0;
+  }
+  drm->seen_clients[drm->seen_count] = client->client;
+  drm->seen_devices[drm->seen_count++] = client->device;
+  return 1;
+}
+
+static void drm_process(Drm *drm, int pid, long long elapsed_ms, FILE *output) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/fd", pid);
+  DIR *directory = opendir(path);
+  struct dirent *entry;
+  while (directory && (entry = readdir(directory))) {
+    if (entry->d_name[0] == '.') {
+      continue;
+    }
+    char link[320], target[64];
+    snprintf(link, sizeof link, "/proc/%d/fd/%s", pid, entry->d_name);
+    ssize_t length = readlink(link, target, sizeof target - 1);
+    if (length < 9 || strncmp(target, "/dev/dri/", 9)) {
+      continue;
+    }
+    DrmClient client;
+    snprintf(link, sizeof link, "/proc/%d/fdinfo/%s", pid, entry->d_name);
+    if (!drm_read(link, &client)) {
+      continue;
+    }
+    drm->found = 1;
+    if (!drm_claim(drm, &client)) {
+      continue;
+    }
+    double percent = drm_client_percent(drm, &client, elapsed_ms);
+    if (percent >= 0 && elapsed_ms > 0) {
+      fprintf(output, "g\t%d\t%.1f\n", pid, percent);
+    }
+  }
+  if (directory) {
+    closedir(directory);
+  }
+}
+
+static void drm_sample(Monitor *monitor, const Process *rows, size_t count,
+                       FILE *output) {
+  Drm *drm = &monitor->drm;
+  long long now = now_ms();
+  long long elapsed =
+      drm->previous_ms >= 0 && now > drm->previous_ms ? now - drm->previous_ms : 0;
+  drm->seen_count = 0;
+  for (int i = 0; i < drm->counter_count; i++) {
+    drm->counters[i].live = 0;
+  }
+  unsigned char *owned = count ? calloc(count, 1) : NULL;
+  if (owned) {
+    for (int w = 0; w < monitor->window_count; w++) {
+      Process key = {.pid = monitor->window_pids[w]};
+      Process *found = bsearch(&key, rows, count, sizeof *rows, pid_order);
+      if (found) {
+        owned[found - rows] = 1;
+      }
+    }
+    for (int changed = 1, pass = 0; changed && pass < 64; pass++) {
+      changed = 0;
+      for (size_t i = 0; i < count; i++) {
+        if (owned[i]) {
+          continue;
+        }
+        Process key = {.pid = rows[i].parent};
+        Process *parent = bsearch(&key, rows, count, sizeof *rows, pid_order);
+        if (parent && owned[parent - rows]) {
+          owned[i] = 1;
+          changed = 1;
+        }
+      }
+    }
+    for (size_t i = 0; i < count; i++) {
+      if (owned[i]) {
+        drm_process(drm, rows[i].pid, elapsed, output);
+      }
+    }
+    free(owned);
+  }
+  int kept = 0;
+  for (int i = 0; i < drm->counter_count; i++) {
+    if (drm->counters[i].live) {
+      drm->counters[kept++] = drm->counters[i];
+    }
+  }
+  drm->counter_count = kept;
+  drm->previous_ms = now;
+  if (drm->found) {
+    fputs("gshares\n", output);
+  }
 }
 
 typedef struct {
@@ -692,6 +987,7 @@ static void applications(Monitor *monitor, FILE *output) {
     return;
   }
   fputs("windows\n", output);
+  monitor->window_count = 0;
   XErrorHandler previous = XSetErrorHandler(ignore_window_error);
   Atom utf8 = XInternAtom(dpy, "UTF8_STRING", False);
   for (unsigned long i = 0; i < count; i++) {
@@ -705,6 +1001,9 @@ static void applications(Monitor *monitor, FILE *output) {
       unsigned long size = 0;
       unsigned char *pid = property(dpy, window, "_NET_WM_PID", XA_CARDINAL, 32, &size);
       fprintf(output, "w\t%lu\t%lu\t", window, pid ? *(unsigned long *)pid : 0);
+      if (pid && *(unsigned long *)pid > 0 && monitor->window_count < WINDOW_LIMIT) {
+        monitor->window_pids[monitor->window_count++] = (int)*(unsigned long *)pid;
+      }
       label(output, name, length < 512 ? length : 512);
       if (pid) {
         XFree(pid);
@@ -736,9 +1035,11 @@ static ZxValue snapshot(ZxRuntime *runtime, Monitor *monitor) {
           delta(cpu.kernel, monitor->cpu.kernel) * percent);
   memory(output);
   fprintf(output, "\t%ld\t%zu\t%d\n", monitor->cpus, count, getpid());
+  memory_details(output);
   gpu_poll(&monitor->gpu);
   graphics(output, &monitor->gpu);
   applications(monitor, output);
+  drm_sample(monitor, rows, count, output);
   for (size_t i = 0; i < count; i++) {
     Process *row = rows + i;
     Process *before = monitor->count ? bsearch(row, monitor->previous, monitor->count,
@@ -839,6 +1140,13 @@ static ZxValue call(ZxRuntime *runtime, void *opaque, ZxValue input) {
     free(text);
     return snapshot(runtime, monitor);
   }
+  if (!strcmp(text, "tab")) {
+    free(text);
+    const char *tab = getenv("TASKMGR_TAB");
+    int known = tab && (!strcmp(tab, "applications") || !strcmp(tab, "processes") ||
+                        !strcmp(tab, "performance"));
+    return zx_utf8(runtime, known ? tab : "");
+  }
   int end = 0, pid;
   Count start;
   unsigned long window;
@@ -879,6 +1187,7 @@ void zx_taskmgr_prepare(ZxRuntime *runtime, void *platform) {
   monitor->cpus = sysconf(_SC_NPROCESSORS_ONLN);
   monitor->page_kib = sysconf(_SC_PAGESIZE) / 1024;
   monitor->gpu.fd = -1;
+  monitor->drm.previous_ms = -1;
   if (monitor->hz <= 0 || monitor->cpus <= 0 || monitor->page_kib <= 0) {
     free(monitor);
     return;
