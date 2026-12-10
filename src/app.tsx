@@ -8,6 +8,7 @@ import type { KeyEvent } from "ziran";
 import {
   descendants,
   fixed,
+  gpuShare,
   memoryText,
   orderRows,
   parseSnapshot,
@@ -497,6 +498,9 @@ function Applications() {
       <div className="taskmgr-line taskmgr-application taskmgr-columns">
         <p className="taskmgr-name">Task</p>
         <p className="taskmgr-pid">PID</p>
+        <p className="taskmgr-share" when={current !== undefined && current.gpuShares}>
+          GPU
+        </p>
       </div>
       <div className="taskmgr-scroll">
         {current !== undefined &&
@@ -533,6 +537,16 @@ function Applications() {
                     </button>
                   </div>
                   <p className="taskmgr-pid">{item.pid > 0 ? String(item.pid) : "—"}</p>
+                  <p className="taskmgr-share" when={current.gpuShares}>
+                    {fixed(
+                      gpuShare(
+                        current,
+                        item.pid,
+                        descendants(current.processes, item.pid)
+                      )
+                    )}
+                    %
+                  </p>
                 </div>
                 {nested.map((child) => (
                   <div

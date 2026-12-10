@@ -36,6 +36,8 @@ export interface Snapshot {
   windows: Application[];
   windowsAvailable: boolean;
   graphics: Graphics[];
+  gpuShares: boolean;
+  gpu: Record<string, number>;
 }
 
 export interface Row {
@@ -67,7 +69,9 @@ export function parseSnapshot(source: string): Snapshot | undefined {
     processes: [],
     windows: [],
     windowsAvailable: false,
-    graphics: []
+    graphics: [],
+    gpuShares: false,
+    gpu: {}
   };
   for (let i = 1; i < lines.length; i++) {
     const row = lines[i].split("\t");
@@ -93,9 +97,21 @@ export function parseSnapshot(source: string): Snapshot | undefined {
       });
     } else if (row[0] === "windows") {
       sample.windowsAvailable = true;
+    } else if (row[0] === "gshares") {
+      sample.gpuShares = true;
+    } else if (row[0] === "g" && row.length === 3) {
+      sample.gpu[row[1]] = (sample.gpu[row[1]] ?? 0) + Number(row[2]);
     }
   }
   return sample;
+}
+
+export function gpuShare(sample: Snapshot, pid: number, members: Process[]): number {
+  let total = sample.gpu[String(pid)] ?? 0;
+  for (let i = 0; i < members.length; i++) {
+    total += sample.gpu[String(members[i].pid)] ?? 0;
+  }
+  return total;
 }
 
 export function processId(row: Process): string {

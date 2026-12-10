@@ -5,18 +5,34 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <glib.h>
 #include <limits.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define PROCESS_LIMIT 32768
 #define PROPERTY_WORDS 16384
+#define GPU_HELPER "ZIRAN_TASKMGR_GPU_HELPER"
+#define GPU_DEVICES 16
+#define GPU_SHARES 256
+#define GPU_SAMPLES 1024
+#define GPU_IDLE_TICKS 10
+#define GPU_LINE 64
+
+extern char **environ;
 
 typedef unsigned long long Count;
 
@@ -31,11 +47,31 @@ typedef struct {
 } Cpu;
 
 typedef struct {
+  unsigned domain, bus, slot;
+  long long busy, used, total;
+} GpuDevice;
+
+typedef struct {
+  GpuDevice devices[GPU_DEVICES];
+  int pids[GPU_SHARES], percent[GPU_SHARES];
+  int device_count, share_count;
+} GpuReadings;
+
+typedef struct {
+  pid_t pid;
+  int fd, unavailable, ready, overflow;
+  size_t line_length;
+  char line[GPU_LINE];
+  GpuReadings staging, current;
+} GpuHelper;
+
+typedef struct {
   Process *previous;
   size_t count;
   Cpu cpu;
   long hz, cpus, page_kib;
   Display *display;
+  GpuHelper gpu;
 } Monitor;
 
 static int read_process(int pid, long page_kib, Process *process) {
@@ -160,6 +196,397 @@ static void memory(FILE *output) {
           delta(swap, free_swap), swap);
 }
 
+typedef struct {
+  unsigned pid;
+  unsigned long long timestamp;
+  unsigned sm, memory, encoder, decoder;
+} NvmlSample;
+
+typedef struct {
+  char legacy_id[16];
+  unsigned domain, bus, device, device_id, subsystem_id;
+  char bus_id[32];
+} NvmlPci;
+
+typedef struct {
+  unsigned gpu, memory;
+} NvmlUtilization;
+
+typedef struct {
+  unsigned long long total, free, used;
+} NvmlMemory;
+
+typedef struct {
+  int (*init)(void);
+  int (*count)(unsigned *);
+  int (*handle)(unsigned, void **);
+  int (*utilization)(void *, NvmlSample *, unsigned *, unsigned long long);
+  int (*pci)(void *, NvmlPci *);
+  int (*rates)(void *, NvmlUtilization *);
+  int (*memory)(void *, NvmlMemory *);
+} Nvml;
+
+static int nvml_load(Nvml *nvml) {
+  void *library = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
+  if (!library) {
+    return 0;
+  }
+
+  struct {
+    void **slot;
+    const char *name;
+  } symbols[] = {{(void **)&nvml->init, "nvmlInit_v2"},
+                 {(void **)&nvml->count, "nvmlDeviceGetCount_v2"},
+                 {(void **)&nvml->handle, "nvmlDeviceGetHandleByIndex_v2"},
+                 {(void **)&nvml->utilization, "nvmlDeviceGetProcessUtilization"},
+                 {(void **)&nvml->pci, "nvmlDeviceGetPciInfo_v3"},
+                 {(void **)&nvml->rates, "nvmlDeviceGetUtilizationRates"},
+                 {(void **)&nvml->memory, "nvmlDeviceGetMemoryInfo"}};
+
+  for (size_t i = 0; i < sizeof symbols / sizeof *symbols; i++) {
+    *symbols[i].slot = dlsym(library, symbols[i].name);
+    if (!*symbols[i].slot) {
+      return 0;
+    }
+  }
+  return nvml->init() == 0;
+}
+
+static int helper_write(const char *text, size_t length) {
+  while (length) {
+    ssize_t written = write(STDOUT_FILENO, text, length);
+    if (written < 0 && errno == EINTR) {
+      continue;
+    }
+    if (written <= 0) {
+      return 0;
+    }
+    text += written;
+    length -= (size_t)written;
+  }
+  return 1;
+}
+
+static void helper_number(FILE *output, long long value) {
+  if (value < 0) {
+    fputs("-", output);
+  } else {
+    fprintf(output, "%lld", value);
+  }
+}
+
+static int gpu_helper(void) {
+  static NvmlSample samples[GPU_SAMPLES];
+  static int pids[GPU_SHARES];
+  static unsigned long long sums[GPU_SHARES];
+  static unsigned counts[GPU_SHARES];
+  prctl(PR_SET_NAME, "taskmgr-gpu");
+  prctl(PR_SET_PDEATHSIG, SIGTERM);
+  pid_t parent = getppid();
+  Nvml nvml;
+  unsigned total = 0;
+  if (sizeof(NvmlSample) != 32 || sizeof(NvmlPci) != 68 || sizeof(NvmlMemory) != 24 ||
+      !nvml_load(&nvml) || nvml.count(&total) || !total) {
+    helper_write("X\n", 2);
+    return 1;
+  }
+  if (total > GPU_DEVICES) {
+    total = GPU_DEVICES;
+  }
+  void *devices[GPU_DEVICES] = {0};
+  NvmlPci pci[GPU_DEVICES];
+  int pci_ok[GPU_DEVICES];
+  unsigned long long last_seen[GPU_DEVICES];
+  time_t now = time(NULL);
+  for (unsigned i = 0; i < total; i++) {
+    if (nvml.handle(i, &devices[i])) {
+      devices[i] = NULL;
+    }
+    pci_ok[i] = devices[i] && !nvml.pci(devices[i], &pci[i]);
+    last_seen[i] = now > 1 ? (unsigned long long)(now - 1) * 1000000ull : 0;
+  }
+  int idle = 0;
+  for (;;) {
+    char *text = NULL;
+    size_t length = 0;
+    FILE *output = open_memstream(&text, &length);
+    if (!output) {
+      return 1;
+    }
+    fputs("T\n", output);
+    for (unsigned i = 0; i < total; i++) {
+      if (!devices[i]) {
+        continue;
+      }
+      if (pci_ok[i]) {
+        long long busy = -1, used = -1, size = -1;
+        NvmlUtilization rates;
+        NvmlMemory memory;
+        if (!nvml.rates(devices[i], &rates)) {
+          busy = rates.gpu;
+        }
+        if (!nvml.memory(devices[i], &memory) && memory.total) {
+          used = (long long)memory.used;
+          size = (long long)memory.total;
+        }
+        fprintf(output, "D %u %u %u ", pci[i].domain, pci[i].bus, pci[i].device);
+        helper_number(output, busy);
+        fputc(' ', output);
+        helper_number(output, used);
+        fputc(' ', output);
+        helper_number(output, size);
+        fputc('\n', output);
+      }
+      unsigned count = GPU_SAMPLES;
+      if (nvml.utilization(devices[i], samples, &count, last_seen[i])) {
+        continue;
+      }
+      if (count > GPU_SAMPLES) {
+        count = GPU_SAMPLES;
+      }
+      int used = 0;
+      unsigned long long newest = last_seen[i];
+      for (unsigned j = 0; j < count; j++) {
+        int pid = (int)(samples[j].pid & 0x7fffffff);
+        if (samples[j].timestamp <= last_seen[i] || pid <= 0) {
+          continue;
+        }
+        if (samples[j].timestamp > newest) {
+          newest = samples[j].timestamp;
+        }
+        int k = 0;
+        while (k < used && pids[k] != pid) {
+          k++;
+        }
+        if (k == used) {
+          if (used == GPU_SHARES) {
+            continue;
+          }
+          pids[k] = pid;
+          sums[k] = 0;
+          counts[k] = 0;
+          used++;
+        }
+        sums[k] += samples[j].sm;
+        counts[k]++;
+      }
+      last_seen[i] = newest;
+      for (int k = 0; k < used; k++) {
+        fprintf(output, "%d %llu\n", pids[k], (sums[k] + counts[k] / 2) / counts[k]);
+      }
+    }
+    fputs("E\n", output);
+    if (fclose(output)) {
+      free(text);
+      return 1;
+    }
+    int written = helper_write(text, length);
+    free(text);
+    if (!written || getppid() != parent) {
+      return 0;
+    }
+    int unread = 0;
+    if (ioctl(STDOUT_FILENO, FIONREAD, &unread) || unread < 0) {
+      return 1;
+    }
+    idle = (size_t)unread > length ? idle + 1 : 0;
+    if (idle >= GPU_IDLE_TICKS) {
+      return 0;
+    }
+    usleep(1000000);
+    if (getppid() != parent) {
+      return 0;
+    }
+  }
+}
+
+static void gpu_stop(GpuHelper *gpu) {
+  if (gpu->pid > 0) {
+    kill(gpu->pid, SIGTERM);
+    while (waitpid(gpu->pid, NULL, 0) < 0 && errno == EINTR) {
+    }
+  }
+  if (gpu->fd >= 0) {
+    close(gpu->fd);
+  }
+  gpu->pid = 0;
+  gpu->fd = -1;
+  gpu->ready = 0;
+  gpu->line_length = 0;
+  gpu->overflow = 0;
+}
+
+static void gpu_start(GpuHelper *gpu) {
+  if (access("/proc/driver/nvidia/version", R_OK)) {
+    gpu->unavailable = 1;
+    return;
+  }
+  int pipe_fds[2];
+  if (pipe2(pipe_fds, O_CLOEXEC)) {
+    return;
+  }
+  size_t count = 0;
+  while (environ[count]) {
+    count++;
+  }
+  char **env = calloc(count + 2, sizeof *env);
+  if (!env) {
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+    return;
+  }
+  memcpy(env, environ, count * sizeof *env);
+  env[count] = GPU_HELPER "=1";
+  posix_spawn_file_actions_t actions;
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_adddup2(&actions, pipe_fds[1], STDOUT_FILENO);
+  char *args[] = {"taskmgr-gpu", NULL};
+  pid_t pid;
+  int failed = posix_spawn(&pid, "/proc/self/exe", &actions, NULL, args, env);
+  posix_spawn_file_actions_destroy(&actions);
+  free(env);
+  close(pipe_fds[1]);
+  if (failed) {
+    close(pipe_fds[0]);
+    return;
+  }
+  fcntl(pipe_fds[0], F_SETFL, fcntl(pipe_fds[0], F_GETFL) | O_NONBLOCK);
+  gpu->pid = pid;
+  gpu->fd = pipe_fds[0];
+  gpu->staging.device_count = gpu->staging.share_count = 0;
+}
+
+static int gpu_field(const char **cursor, long long *value) {
+  const char *text = *cursor;
+  if (*text == '-') {
+    *value = -1;
+    text++;
+  } else {
+    char *end;
+    errno = 0;
+    unsigned long long number = strtoull(text, &end, 10);
+    if (end == text || errno || number > LLONG_MAX) {
+      return 0;
+    }
+    *value = (long long)number;
+    text = end;
+  }
+  if (*text == ' ') {
+    text++;
+  } else if (*text) {
+    return 0;
+  }
+  *cursor = text;
+  return 1;
+}
+
+static void gpu_line(GpuHelper *gpu, const char *text) {
+  GpuReadings *staging = &gpu->staging;
+  if (!strcmp(text, "T")) {
+    staging->device_count = staging->share_count = 0;
+  } else if (!strcmp(text, "E")) {
+    gpu->current = *staging;
+    gpu->ready = 1;
+  } else if (!strcmp(text, "X")) {
+    gpu->unavailable = 1;
+    gpu->ready = 0;
+  } else if (text[0] == 'D' && text[1] == ' ') {
+    long long values[6];
+    const char *cursor = text + 2;
+    for (int i = 0; i < 6; i++) {
+      if (!gpu_field(&cursor, &values[i])) {
+        return;
+      }
+    }
+    if (*cursor || values[0] < 0 || values[1] < 0 || values[2] < 0 ||
+        values[0] > UINT_MAX || values[1] > UINT_MAX || values[2] > UINT_MAX ||
+        staging->device_count == GPU_DEVICES) {
+      return;
+    }
+    staging->devices[staging->device_count++] =
+        (GpuDevice){(unsigned)values[0], (unsigned)values[1], (unsigned)values[2],
+                    values[3],           values[4],           values[5]};
+  } else {
+    int pid, percent, end = 0;
+    if (sscanf(text, "%d %d%n", &pid, &percent, &end) == 2 && !text[end] && pid > 0 &&
+        percent >= 0 && staging->share_count < GPU_SHARES) {
+      staging->pids[staging->share_count] = pid;
+      staging->percent[staging->share_count++] = percent;
+    }
+  }
+}
+
+static void gpu_poll(GpuHelper *gpu) {
+  if (gpu->unavailable) {
+    return;
+  }
+  if (gpu->pid <= 0) {
+    gpu_start(gpu);
+    if (gpu->pid <= 0) {
+      return;
+    }
+  }
+  char buffer[4096];
+  for (;;) {
+    ssize_t count = read(gpu->fd, buffer, sizeof buffer);
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count < 0) {
+      return;
+    }
+    if (count == 0) {
+      int unavailable = gpu->unavailable;
+      gpu_stop(gpu);
+      gpu->unavailable = unavailable;
+      return;
+    }
+    for (ssize_t i = 0; i < count; i++) {
+      if (buffer[i] == '\n') {
+        gpu->line[gpu->line_length] = 0;
+        if (!gpu->overflow) {
+          gpu_line(gpu, gpu->line);
+        }
+        gpu->line_length = 0;
+        gpu->overflow = 0;
+      } else if (gpu->line_length + 1 < sizeof gpu->line) {
+        gpu->line[gpu->line_length++] = buffer[i];
+      } else {
+        gpu->overflow = 1;
+      }
+    }
+    if (gpu->unavailable) {
+      gpu_stop(gpu);
+      gpu->unavailable = 1;
+      return;
+    }
+  }
+}
+
+static const GpuDevice *gpu_device(const GpuHelper *gpu, const char *card) {
+  if (!gpu->ready) {
+    return NULL;
+  }
+  char path[512], target[PATH_MAX];
+  snprintf(path, sizeof path, "/sys/class/drm/%s/device", card);
+  if (!realpath(path, target)) {
+    return NULL;
+  }
+  const char *name = strrchr(target, '/');
+  unsigned domain, bus, slot, function;
+  if (!name || sscanf(name + 1, "%x:%x:%x.%x", &domain, &bus, &slot, &function) != 4) {
+    return NULL;
+  }
+  for (int i = 0; i < gpu->current.device_count; i++) {
+    const GpuDevice *device = &gpu->current.devices[i];
+    if (device->domain == domain && device->bus == bus && device->slot == slot) {
+      return device;
+    }
+  }
+  return NULL;
+}
+
 static int drm_counter(const char *card, const char *attribute, Count *value) {
   char path[512];
   snprintf(path, sizeof path, "/sys/class/drm/%s/device/%s", card, attribute);
@@ -172,7 +599,7 @@ static int drm_counter(const char *card, const char *attribute, Count *value) {
   return read == 1;
 }
 
-static void graphics(FILE *output) {
+static void graphics(FILE *output, const GpuHelper *gpu) {
   DIR *directory = opendir("/sys/class/drm");
   struct dirent *card;
   while (directory && (card = readdir(directory))) {
@@ -184,6 +611,14 @@ static void graphics(FILE *output) {
     int has_busy = drm_counter(card->d_name, "gpu_busy_percent", &busy);
     drm_counter(card->d_name, "mem_info_vram_used", &used);
     drm_counter(card->d_name, "mem_info_vram_total", &total);
+    const GpuDevice *external =
+        has_busy || total ? NULL : gpu_device(gpu, card->d_name);
+    if (external) {
+      has_busy = external->busy >= 0;
+      busy = has_busy ? (Count)external->busy : 0;
+      used = external->used >= 0 ? (Count)external->used : 0;
+      total = external->total >= 0 ? (Count)external->total : 0;
+    }
     if (has_busy || total) {
       fprintf(output, "gpu\t%s\t", card->d_name);
       if (has_busy) {
@@ -194,6 +629,12 @@ static void graphics(FILE *output) {
   }
   if (directory) {
     closedir(directory);
+  }
+  if (gpu->ready) {
+    fputs("gshares\n", output);
+  }
+  for (int i = 0; gpu->ready && i < gpu->current.share_count; i++) {
+    fprintf(output, "g\t%d\t%d\n", gpu->current.pids[i], gpu->current.percent[i]);
   }
 }
 
@@ -295,7 +736,8 @@ static ZxValue snapshot(ZxRuntime *runtime, Monitor *monitor) {
           delta(cpu.kernel, monitor->cpu.kernel) * percent);
   memory(output);
   fprintf(output, "\t%ld\t%zu\t%d\n", monitor->cpus, count, getpid());
-  graphics(output);
+  gpu_poll(&monitor->gpu);
+  graphics(output, &monitor->gpu);
   applications(monitor, output);
   for (size_t i = 0; i < count; i++) {
     Process *row = rows + i;
@@ -416,6 +858,7 @@ static ZxValue call(ZxRuntime *runtime, void *opaque, ZxValue input) {
 
 static void dispose(void *opaque) {
   Monitor *monitor = opaque;
+  gpu_stop(&monitor->gpu);
   if (monitor->display) {
     XCloseDisplay(monitor->display);
   }
@@ -425,6 +868,9 @@ static void dispose(void *opaque) {
 
 void zx_taskmgr_prepare(ZxRuntime *runtime, void *platform) {
   (void)platform;
+  if (getenv(GPU_HELPER)) {
+    _exit(gpu_helper());
+  }
   Monitor *monitor = calloc(1, sizeof *monitor);
   if (!monitor) {
     return;
@@ -432,6 +878,7 @@ void zx_taskmgr_prepare(ZxRuntime *runtime, void *platform) {
   monitor->hz = sysconf(_SC_CLK_TCK);
   monitor->cpus = sysconf(_SC_NPROCESSORS_ONLN);
   monitor->page_kib = sysconf(_SC_PAGESIZE) / 1024;
+  monitor->gpu.fd = -1;
   if (monitor->hz <= 0 || monitor->cpus <= 0 || monitor->page_kib <= 0) {
     free(monitor);
     return;

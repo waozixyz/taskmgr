@@ -96,6 +96,10 @@
   width: 64px;
   flex: 0 0 auto;
 }
+.taskmgr-share {
+  width: 64px;
+  flex: 0 0 auto;
+}
 .taskmgr-seconds {
   width: 86px;
   flex: 0 0 auto;
