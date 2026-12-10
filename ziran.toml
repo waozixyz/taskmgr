@@ -2,7 +2,7 @@
 id = "taskmgr"
 source = "src/app.tsx"
 api = 1
-sequence = 1
+sequence = 2
 ui = true
 
 [dependencies]
