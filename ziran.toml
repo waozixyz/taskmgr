@@ -10,3 +10,6 @@ ui = true
 "ziran/host" = "latest"
 "ziran/mui" = "latest"
 "ziran/ui" = "latest"
+
+[services]
+taskmgr = "provider"

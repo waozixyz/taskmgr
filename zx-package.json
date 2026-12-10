@@ -11,5 +11,5 @@
     "ziran/mui": "latest",
     "ziran/ui": "latest"
   },
-  "hosts": { "service": "service.json" }
+  "hosts": { "service": "provider/service.json" }
 }
