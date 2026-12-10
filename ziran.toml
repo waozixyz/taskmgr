@@ -1,0 +1,12 @@
+[app]
+id = "taskmgr"
+source = "src/app.tsx"
+api = 1
+sequence = 1
+ui = true
+
+[dependencies]
+"ziran/app" = "latest"
+"ziran/host" = "latest"
+"ziran/mui" = "latest"
+"ziran/ui" = "latest"

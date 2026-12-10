@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "name": "waozi-apps/taskmgr",
+  "description": "Task Manager guest and Linux system monitor provider",
+  "entries": {
+    "taskmgr": { "source": "src/app.tsx", "kind": "app" }
+  },
+  "dependencies": {
+    "ziran/app": "latest",
+    "ziran/host": "latest",
+    "ziran/mui": "latest",
+    "ziran/ui": "latest"
+  },
+  "hosts": { "service": "service.json" }
+}
