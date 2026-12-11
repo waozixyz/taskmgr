@@ -7,7 +7,7 @@ command, and send SIGTERM to a selected process or group after confirmation.
 
 Run `ziran install` from this directory with the current Ziran launcher, then
 `make check all linux`. The guest image is `build/taskmgr.zx` and the standalone
-app is `build/taskmgr`, a 400 × 480 window. The provider lives in `provider/`
+app is `build/taskmgr`, a 400 × 480 window. The provider lives in `provider/taskmgr/`
 and is declared as the app's own `taskmgr` service. A host that embeds the guest
 must register that provider and broker it exclusively to this guest. The
 provider needs Linux procfs, GLib and Xlib. Application window controls use the X11 EWMH

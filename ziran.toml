@@ -12,4 +12,4 @@ ui = true
 "ziran/ui" = "latest"
 
 [services]
-taskmgr = "provider"
+taskmgr = "provider/taskmgr"
