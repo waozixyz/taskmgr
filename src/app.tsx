@@ -1,4 +1,4 @@
-import { close, service, signal, viewport } from "ziran";
+import { close, focus, service, signal, viewport } from "ziran";
 import { Menu } from "ziran/mui/menu";
 import type { MenuItem } from "ziran/mui/menu";
 import { Tabs, TabPanel } from "ziran/mui/tabs";
@@ -119,6 +119,9 @@ export function runStandalone(): void {
 function frame(): boolean {
   if (!tabChosen) {
     tabChosen = true;
+    if (standalone) {
+      focus("taskmgr-root");
+    }
     const tab = command("tab");
     if (tab === "applications" || tab === "processes" || tab === "performance") {
       active.value = tab;
@@ -180,6 +183,7 @@ function toggle(id: string): void {
 function openRun(): void {
   input.value = "";
   dialog.value = "run";
+  focus("taskmgr-command");
 }
 
 function run(): void {
@@ -929,6 +933,7 @@ export function hostedView() {
     <main
       className="taskmgr"
       id="taskmgr-root"
+      tabIndex={-1}
       style={`height:${area.height}px`}
       onFrame={frame}
       onKeyDown={keys}
