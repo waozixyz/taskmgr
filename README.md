@@ -48,6 +48,8 @@ measurement. Performance shows device RAM, storage and uptime alongside the
 hosting app's CPU share across all cores and its PSS. The gauges update every
 two seconds and the ActivityManager report runs on a worker at most once per
 six seconds unless Refresh is pressed. Pause stops automatic updates.
+The client acknowledges the last process snapshot so Android can send only
+counters between reports. Pending report polls leave the table untouched.
 
 A normal Android app has limited visibility. On a development phone the full
 ActivityManager report requires both DUMP and Usage Access. Run these commands

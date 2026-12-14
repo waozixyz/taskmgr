@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, useCallback, useEffect } from "react";
+import { memo, useMemo, useState, useCallback, useEffect, useRef } from "react";
 import { ScrollView, View, useWindowDimensions } from "react-native";
 import {
   Button,
@@ -242,6 +242,44 @@ interface RowProps {
   nameWidth: number;
 }
 
+interface ProcessRowProps {
+  rowId: string;
+  proc: RunningProcess;
+  selected: boolean;
+  choose: (id: string) => void;
+  names: Record<string, string>;
+  nameWidth: number;
+}
+
+const ProcessRow = memo(function ProcessRow({
+  rowId,
+  proc,
+  selected,
+  choose,
+  names,
+  nameWidth
+}: ProcessRowProps) {
+  return (
+    <ButtonBase
+      className={"tm-item" + (selected ? " tm-active" : "")}
+      onClick={() => choose(selected ? "" : rowId)}
+    >
+      <Typography component="span" className="tm-Name tm-name">
+        {shorten(nameOf(proc, names), nameWidth)}
+      </Typography>
+      <Typography component="span" className="tm-PID">
+        {proc.id}
+      </Typography>
+      <Typography component="span" className="tm-State">
+        {shorten(stateName(proc.state), 10)}
+      </Typography>
+      <Typography component="span" className="tm-Memory">
+        {proc.memory === undefined ? "—" : bytesText(proc.memory)}
+      </Typography>
+    </ButtonBase>
+  );
+});
+
 const Rows = memo(function Rows({
   width,
   tab,
@@ -298,24 +336,15 @@ const Rows = memo(function Rows({
         : processes.slice(start, start + limit).map((proc) => {
             const key = String(proc.id) + "/" + proc.name;
             return (
-              <ButtonBase
+              <ProcessRow
                 key={key}
-                className={"tm-item" + (selection === key ? " tm-active" : "")}
-                onClick={() => choose(selection === key ? "" : key)}
-              >
-                <Typography component="span" className="tm-Name tm-name">
-                  {shorten(nameOf(proc, names), nameWidth)}
-                </Typography>
-                <Typography component="span" className="tm-PID">
-                  {proc.id}
-                </Typography>
-                <Typography component="span" className="tm-State">
-                  {shorten(stateName(proc.state), 10)}
-                </Typography>
-                <Typography component="span" className="tm-Memory">
-                  {proc.memory === undefined ? "—" : bytesText(proc.memory)}
-                </Typography>
-              </ButtonBase>
+                rowId={key}
+                proc={proc}
+                selected={selection === key}
+                choose={choose}
+                names={names}
+                nameWidth={nameWidth}
+              />
             );
           })}
     </ScrollView>
@@ -350,7 +379,7 @@ export const TaskManager = memo(function TaskManager({
   const [load, setLoad] = useState<number[]>([]);
   const [memory, setMemory] = useState<number[]>([]);
   const [paused, setPaused] = useState(false);
-  const [last, setLast] = useState(Date.now());
+  const last = useRef(Date.now());
   const names = useMemo<Record<string, string>>(() => {
     const labels: Record<string, string> = {};
     if (apps !== "pending" && apps !== undefined) {
@@ -374,16 +403,7 @@ export const TaskManager = memo(function TaskManager({
       tab === "Processes" && data !== undefined
         ? ordered(data.processes, names, filter, sort, desc)
         : [],
-    [
-      tab,
-      data?.inspection,
-      data?.sampleTime,
-      data?.inspection ? undefined : data,
-      names,
-      filter,
-      sort,
-      desc
-    ]
+    [tab, data?.processes, names, filter, sort, desc]
   );
   const pending = listing
     ? apps === "pending"
@@ -419,7 +439,7 @@ export const TaskManager = memo(function TaskManager({
       setMemory(append(memory, ram(sample)));
     }
     setData(sample);
-    setLast(Date.now());
+    last.current = Date.now();
   }
   function details() {
     if (packageId === "") {
@@ -591,6 +611,7 @@ export const TaskManager = memo(function TaskManager({
   }
   useEffect(() => {
     let nextApps = 0;
+    let nextReport = 0;
     return subscribe(() => {
       const now = Date.now();
       let updated = false;
@@ -605,9 +626,20 @@ export const TaskManager = memo(function TaskManager({
       if (
         listing ||
         (paused && !data?.reading) ||
-        now - last < (data?.reading ? 450 : 2000)
+        now - last.current < (data?.reading ? 450 : 2000)
       ) {
         return updated;
+      }
+      // A still-running Android report has no new rows. Avoid rebuilding the
+      // table for progress polls, while keeping live counters on their cadence.
+      if (data?.reading && (paused || now - last.current < 2000)) {
+        if (now < nextReport) {
+          return updated;
+        }
+        nextReport = now + 450;
+        if (monitor.reportPending()) {
+          return updated;
+        }
       }
       refresh(false);
       return true;
@@ -651,8 +683,10 @@ export const TaskManager = memo(function TaskManager({
         className="tm-tabs"
         value={tab}
         onChange={(_, name) => {
-          setTab(name);
-          search("");
+          if (name !== tab) {
+            setTab(name);
+            search("");
+          }
         }}
       >
         {pages.map((name) => (

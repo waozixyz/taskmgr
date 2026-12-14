@@ -207,7 +207,7 @@ public final class TaskManager {
         new Thread(this::collect, "TaskManagerSnapshot").start();
     }
 
-    private String sample(boolean refresh) throws JSONException {
+    private String sample(boolean refresh, String known) throws JSONException {
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(memory);
         StatFs disk = new StatFs(context.getFilesDir().getPath());
@@ -241,9 +241,13 @@ public final class TaskManager {
         if (diagnostic != null)
             result.put("error", diagnostic);
         if (inspect && report != null) {
-            return result.put("sampleTime", report.getLong("at"))
-                .put("processes", report.getJSONArray("rows"))
-                .toString();
+            long at = report.getLong("at");
+            result.put("sampleTime", at);
+            // Each consumer acknowledges its last complete report. Polls between
+            // reports only need the changing counters and permission state.
+            if (!Long.toString(at).equals(known))
+                result.put("processes", report.getJSONArray("rows"));
+            return result.toString();
         }
         JSONArray processes = new JSONArray();
         if (!inspect) {
@@ -274,8 +278,12 @@ public final class TaskManager {
         try {
             if ("apps".equals(request) || "apps.poll".equals(request))
                 return applications("apps".equals(request));
+            if ("report.pending".equals(request))
+                return reading ? "pending" : "ready";
             if ("sample".equals(request) || "refresh".equals(request))
-                return sample("refresh".equals(request));
+                return sample("refresh".equals(request), null);
+            if (request.startsWith("sample\t"))
+                return sample(false, request.substring(7));
             int split = request.indexOf('\t');
             if (split < 0)
                 return null;

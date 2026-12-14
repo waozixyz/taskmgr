@@ -34,6 +34,7 @@ export interface MobileSample {
 
 export interface TaskManagerModule {
   applications: (refresh?: boolean) => LauncherApp[] | "pending" | undefined;
+  reportPending: () => boolean;
   sample: (refresh?: boolean) => MobileSample | undefined;
   end: (id: string) => boolean;
   open: (id: string) => boolean;
@@ -44,6 +45,7 @@ export function createMonitor(
   request: (command: string) => string | undefined,
   decode: (source: string) => unknown
 ): TaskManagerModule {
+  let previous: MobileSample | undefined;
   function read(command: string) {
     const source = request(command);
     return source === undefined ? undefined : decode(source);
@@ -60,8 +62,27 @@ export function createMonitor(
       return decode(source) as LauncherApp[] | undefined;
     },
     end: (id: string) => request("end\t" + id) === "ok",
-    sample: (refresh = false) =>
-      read(refresh ? "refresh" : "sample") as MobileSample | undefined,
+    reportPending: () => request("report.pending") === "pending",
+    sample: (refresh = false) => {
+      const stamp = previous?.sampleTime;
+      const command = refresh
+        ? "refresh"
+        : stamp === undefined
+          ? "sample"
+          : "sample\t" + stamp;
+      const result = read(command) as MobileSample | undefined;
+      if (
+        result !== undefined &&
+        result.inspection &&
+        previous !== undefined &&
+        stamp !== undefined &&
+        result.sampleTime === stamp
+      ) {
+        result.processes = previous.processes;
+      }
+      previous = result;
+      return result;
+    },
     open: (id: string) => request("open\t" + id) === "ok",
     settings: (id: string) => request("settings\t" + id) === "ok"
   };
