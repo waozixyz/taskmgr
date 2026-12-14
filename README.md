@@ -35,9 +35,11 @@ Performance shows commit and kernel-memory totals.
 ## Android
 
 `make android` builds `build/taskmgr.apk`. Werkzeug embeds `src/android.tsx`
-as its Task Manager guest. The TSX uses `react` and `react-native` imports.
-Its native module requests the `taskmgr` Android service. The guest also
-uses the `react` display service for logical viewport sizes.
+as its Task Manager guest. The host connects the `taskmgr` Android service and
+frame callbacks to `src/TaskManager.tsx`. Both the Ziran guest and React Native
+reference use this screen, the typed client in `src/mobile.ts` and the Java
+provider. The screen imports React, React Native and `@mui/material`. The SDK's
+`tests/benchmarks/react-native/werkzeug` directory contains the comparison build.
 
 Processes opens first. Filter by name, package, PID or state, select a column
 heading to sort, and tap a row for details. Memory is proportional set size
