@@ -33,7 +33,7 @@ export interface MobileSample {
 }
 
 export interface TaskManagerModule {
-  applications: () => LauncherApp[] | undefined;
+  applications: (refresh?: boolean) => LauncherApp[] | "pending" | undefined;
   sample: (refresh?: boolean) => MobileSample | undefined;
   end: (id: string) => boolean;
   open: (id: string) => boolean;
@@ -49,7 +49,16 @@ export function createMonitor(
     return source === undefined ? undefined : decode(source);
   }
   return {
-    applications: () => read("apps") as LauncherApp[] | undefined,
+    applications: (refresh = true): LauncherApp[] | "pending" | undefined => {
+      const source = request(refresh ? "apps" : "apps.poll");
+      if (source === "pending") {
+        return "pending";
+      }
+      if (source === undefined) {
+        return undefined;
+      }
+      return decode(source) as LauncherApp[] | undefined;
+    },
     end: (id: string) => request("end\t" + id) === "ok",
     sample: (refresh = false) =>
       read(refresh ? "refresh" : "sample") as MobileSample | undefined,

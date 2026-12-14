@@ -61,7 +61,8 @@ adb shell pm grant "$package" android.permission.PACKAGE_USAGE_STATS
 adb shell appops set "$package" GET_USAGE_STATS allow
 ```
 
-Apps lists launchable packages separately. Open launches an app and App info
+Apps lists launchable packages separately. A worker resolves and sorts launcher
+labels while the process table loads. Open launches an app and App info
 opens its Android settings. On Android versions before 14, End task requests a
 background stop after confirmation. Android can restart services. Android 14
 and later require the user to manage other apps from their system settings.

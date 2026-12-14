@@ -15,6 +15,7 @@ import android.provider.Settings;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -31,7 +32,9 @@ public final class TaskManager {
     private final Context context;
     private final ActivityManager manager;
     private final PackageManager packages;
-    private final Set<String> visible = new HashSet<>();
+    private volatile Set<String> visible = Collections.emptySet();
+    private volatile String appReport;
+    private boolean loadingApps;
     private long previousTime, previousCpu;
 
     public TaskManager(Context context) {
@@ -40,21 +43,62 @@ public final class TaskManager {
         packages = context.getPackageManager();
     }
 
-    private String applications() throws JSONException {
-        Intent launcher =
-            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> apps = packages.queryIntentActivities(launcher, 0);
-        Collections.sort(apps, new ResolveInfo.DisplayNameComparator(packages));
-        JSONArray rows = new JSONArray();
-        visible.clear();
-        for (ResolveInfo app : apps) {
-            String id = app.activityInfo.packageName;
-            if (app.activityInfo.exported && visible.add(id)) {
-                rows.put(new JSONObject().put("id", id).put(
-                    "name", app.loadLabel(packages).toString()));
+    private static final class Launcher {
+        final String id, name;
+
+        Launcher(String id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+    }
+
+    // Resolve each label once. PackageManager can load resources from other
+    // APKs, so neither label lookup nor collation belongs on the UI thread.
+    private void collectApps() {
+        Set<String> ids = new HashSet<>();
+        String report = null;
+        try {
+            Intent launcher =
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            List<Launcher> entries = new ArrayList<>();
+            for (ResolveInfo app : packages.queryIntentActivities(launcher, 0)) {
+                if (closed)
+                    return;
+                if (app.activityInfo.exported) {
+                    entries.add(new Launcher(app.activityInfo.packageName,
+                        app.loadLabel(packages).toString()));
+                }
+            }
+            Collator order = Collator.getInstance();
+            Collections.sort(entries, (a, b) -> order.compare(a.name, b.name));
+            JSONArray rows = new JSONArray();
+            for (Launcher app : entries) {
+                if (ids.add(app.id)) {
+                    rows.put(new JSONObject().put("id", app.id).put("name", app.name));
+                }
+            }
+            report = rows.toString();
+        } catch (JSONException | RuntimeException error) {
+            ids.clear();
+        } finally {
+            synchronized (this) {
+                loadingApps = false;
+                if (!closed) {
+                    visible = ids;
+                    appReport = report;
+                }
             }
         }
-        return rows.toString();
+    }
+
+    private synchronized String applications(boolean refresh) {
+        if (closed)
+            return null;
+        if (refresh && !loadingApps) {
+            loadingApps = true;
+            new Thread(this::collectApps, "TaskManagerApplications").start();
+        }
+        return loadingApps ? "pending" : appReport;
     }
 
     private static final Pattern PROCESS =
@@ -228,8 +272,8 @@ public final class TaskManager {
 
     public String call(String request) {
         try {
-            if ("apps".equals(request))
-                return applications();
+            if ("apps".equals(request) || "apps.poll".equals(request))
+                return applications("apps".equals(request));
             if ("sample".equals(request) || "refresh".equals(request))
                 return sample("refresh".equals(request));
             int split = request.indexOf('\t');
@@ -263,11 +307,12 @@ public final class TaskManager {
         }
     }
 
-    public void close() {
+    public synchronized void close() {
         closed = true;
         java.lang.Process current = query;
         if (current != null)
             current.destroy();
-        visible.clear();
+        visible = Collections.emptySet();
+        appReport = null;
     }
 }

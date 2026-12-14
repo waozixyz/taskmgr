@@ -270,9 +270,11 @@ const Rows = memo(function Rows({
           {listing && appsMissing
             ? "Android could not list apps."
             : pending
-              ? error
-                ? "Check Usage Access and DUMP permission."
-                : "Reading processes…"
+              ? listing
+                ? "Reading apps…"
+                : error
+                  ? "Check Usage Access and DUMP permission."
+                  : "Reading processes…"
               : query
                 ? "No matches"
                 : "No visible entries"}
@@ -341,7 +343,7 @@ export const TaskManager = memo(function TaskManager({
   const [selection, select] = useState("");
   const [confirm, ask] = useState(false);
   const [notice, setNotice] = useState("");
-  const [apps, setApps] = useState<LauncherApp[] | undefined>(() =>
+  const [apps, setApps] = useState<LauncherApp[] | "pending" | undefined>(() =>
     monitor.applications()
   );
   const [data, setData] = useState<MobileSample | undefined>(() => monitor.sample());
@@ -351,7 +353,7 @@ export const TaskManager = memo(function TaskManager({
   const [last, setLast] = useState(Date.now());
   const names = useMemo<Record<string, string>>(() => {
     const labels: Record<string, string> = {};
-    if (apps !== undefined) {
+    if (apps !== "pending" && apps !== undefined) {
       for (let i = 0; i < apps.length; i++) {
         labels[apps[i].id] = apps[i].name;
       }
@@ -362,7 +364,7 @@ export const TaskManager = memo(function TaskManager({
   const listing = tab === "Apps";
   const filtered = useMemo<LauncherApp[]>(
     () =>
-      listing && apps !== undefined
+      listing && apps !== "pending" && apps !== undefined
         ? apps.filter((a) => (a.name + " " + a.id).toLowerCase().includes(filter))
         : [],
     [listing, apps, filter]
@@ -383,7 +385,9 @@ export const TaskManager = memo(function TaskManager({
       desc
     ]
   );
-  const pending = !listing && data?.inspection && data.sampleTime === undefined;
+  const pending = listing
+    ? apps === "pending"
+    : data?.inspection && data.sampleTime === undefined;
   const count = listing ? filtered.length : processes.length;
   const start = Math.min(offset, Math.max(0, Math.floor((count - 1) / limit) * limit));
   const selected = processes.find((p) => String(p.id) + "/" + p.name === selection);
@@ -509,7 +513,7 @@ export const TaskManager = memo(function TaskManager({
           ) : (
             <Typography component="span" className="tm-caption">
               {pending
-                ? data?.error
+                ? !listing && data?.error
                   ? "Unavailable"
                   : "Reading…"
                 : String(count) + (listing ? " apps" : " processes")}
@@ -543,7 +547,7 @@ export const TaskManager = memo(function TaskManager({
           names={names}
           appsMissing={apps === undefined}
           pending={pending}
-          error={data?.error}
+          error={listing ? undefined : data?.error}
           query={query}
           listing={listing}
           filtered={filtered}
@@ -585,19 +589,30 @@ export const TaskManager = memo(function TaskManager({
       </Box>
     );
   }
-  useEffect(() =>
-    subscribe(() => {
+  useEffect(() => {
+    let nextApps = 0;
+    return subscribe(() => {
+      const now = Date.now();
+      let updated = false;
+      if (apps === "pending" && now >= nextApps) {
+        nextApps = now + 200;
+        const result = monitor.applications(false);
+        if (result !== "pending") {
+          setApps(result);
+          updated = true;
+        }
+      }
       if (
         listing ||
         (paused && !data?.reading) ||
-        Date.now() - last < (data?.reading ? 450 : 2000)
+        now - last < (data?.reading ? 450 : 2000)
       ) {
-        return false;
+        return updated;
       }
       refresh(false);
       return true;
-    })
-  );
+    });
+  });
   return (
     <Box className="tm-root mui-compact">
       <Box className="tm-bar">
