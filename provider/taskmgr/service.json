@@ -2,7 +2,20 @@
   "prepare": "zx_taskmgr_prepare",
   "ui": true,
   "native": {
-    "sources": ["linux.c"],
-    "packages": ["glib-2.0", "x11"]
+    "sources": [
+      "linux.c"
+    ],
+    "packages": [
+      "glib-2.0",
+      "x11"
+    ]
+  },
+  "android": {
+    "sources": [
+      "android.c"
+    ],
+    "java": [
+      "TaskManager.java"
+    ]
   }
 }

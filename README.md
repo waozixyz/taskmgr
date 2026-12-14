@@ -31,3 +31,17 @@ times. Processes are grouped by image name, with every codex process under
 `codex`; Options turns grouping and the end-process confirmation on or off.
 Applications totals CPU and memory over each window's process tree, and
 Performance shows commit and kernel-memory totals.
+
+## Android
+
+`make android` builds `build/taskmgr.apk`. Werkzeug embeds `src/android.tsx`
+as its Task Manager guest. The TSX uses `react` and `react-native` imports.
+Its native module requests the `taskmgr` Android service. The guest also
+uses the `react` display service for logical viewport sizes.
+
+Apps lists launchable packages. Open starts an app and App info opens the
+Android system page where the user can manage that package. Processes shows
+only the processes Android reports to this app. Performance reports device
+memory, storage, uptime and CPU count, and the hosting process's memory and
+CPU use. One fully occupied core is 100%. These measurements refresh every
+two seconds while the tab is visible unless paused.

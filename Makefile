@@ -13,3 +13,12 @@ linux:
 check:
 	$(ZIRAN) check src/app.tsx
 	$(ZIRAN) check src/standalone.tsx
+	$(ZIRAN) check src/android.tsx
+	$(ZIRAN) check src/android-standalone.tsx
+
+.PHONY: android
+android:
+	ZIRAN_ANDROID_APK=$(BUILD_DIR)/taskmgr.apk \
+	ZIRAN_ANDROID_PACKAGE=xyz.waozi.taskmgr \
+	ZIRAN_ANDROID_MANIFEST=$(CURDIR)/packaging/android/AndroidManifest.xml \
+	../../../android/build.sh build $(CURDIR)/src/android-standalone.tsx

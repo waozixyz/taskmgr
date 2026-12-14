@@ -6,10 +6,20 @@ sequence = 2
 ui = true
 
 [dependencies]
+"ziran/react" = "d3bdf8d8389a844bea27a32bacf0d2a66dbe3331"
 "ziran/app" = "latest"
 "ziran/host" = "latest"
 "ziran/mui" = "latest"
-"ziran/ui" = "latest"
+"ziran/ui" = "4d5b3cd11971b0e00d1c96f2c6bdc9bddc7bcdad"
 
 [services]
 taskmgr = "provider/taskmgr"
+
+[sources]
+"ziran/react" = "../../../modules/react"
+
+[imports]
+react = "ziran/react"
+"react-native" = "ziran/react/native"
+"react-dom" = "ziran/react/dom"
+"react-dom/client" = "ziran/react/client"

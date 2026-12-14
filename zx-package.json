@@ -1,9 +1,12 @@
 {
   "format": 1,
   "name": "waozi/taskmgr",
-  "description": "Task Manager guest and Linux system monitor provider",
+  "description": "Task Manager guest with Linux and Android system services",
   "entries": {
-    "taskmgr": { "source": "src/app.tsx", "kind": "app" }
+    "taskmgr": {
+      "source": "src/app.tsx",
+      "kind": "app"
+    }
   },
   "dependencies": {
     "ziran/app": "latest",
@@ -11,5 +14,13 @@
     "ziran/mui": "latest",
     "ziran/ui": "latest"
   },
-  "hosts": { "service": "provider/taskmgr/service.json", "link_service": true }
+  "hosts": {
+    "service": "provider/taskmgr/service.json",
+    "link_service": true,
+    "include": [
+      "provider/taskmgr/android.c",
+      "provider/taskmgr/TaskManager.java",
+      "provider/taskmgr/linux.c"
+    ]
+  }
 }
