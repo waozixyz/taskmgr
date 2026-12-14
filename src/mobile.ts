@@ -6,7 +6,21 @@ export interface LauncherApp {
   name: string;
 }
 
+export interface RunningProcess {
+  id: number;
+  name: string;
+  state: string;
+  label?: string;
+  memory?: number;
+}
+
 export interface MobileSample {
+  packageName: string;
+  inspection: boolean;
+  reading: boolean;
+  error?: string;
+  canEnd: boolean;
+  sampleTime?: number;
   total: number;
   free: number;
   low: boolean;
@@ -15,15 +29,16 @@ export interface MobileSample {
   cores: number;
   uptime: number;
   pid: number;
-  pss: number;
+  pss?: number;
   cpuTime: number;
   cpu?: number;
-  processes: { id: number; name: string; foreground: boolean }[];
+  processes: RunningProcess[];
 }
 
 interface TaskManagerModule {
   applications: () => LauncherApp[] | undefined;
-  sample: () => MobileSample | undefined;
+  sample: (refresh?: boolean) => MobileSample | undefined;
+  end: (id: string) => boolean;
   open: (id: string) => boolean;
   settings: (id: string) => boolean;
 }
@@ -41,7 +56,9 @@ function read(command: string): unknown {
 
 NativeModules.TaskManager = {
   applications: () => read("apps") as LauncherApp[] | undefined,
-  sample: () => read("sample") as MobileSample | undefined,
+  end: (id: string) => request("end\t" + id) === "ok",
+  sample: (refresh = false) =>
+    read(refresh ? "refresh" : "sample") as MobileSample | undefined,
   open: (id: string) => request("open\t" + id) === "ok",
   settings: (id: string) => request("settings\t" + id) === "ok"
 };

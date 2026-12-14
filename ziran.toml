@@ -6,19 +6,26 @@ sequence = 2
 ui = true
 
 [dependencies]
-"ziran/react" = "d3bdf8d8389a844bea27a32bacf0d2a66dbe3331"
+"ziran/theme" = "d413670f5c39ff1ed51b433cc657352efbe4f142"
+"ziran/text" = "5f8889f5c890c00466f8cbfe956e102eaa78a84e"
+"ziran/icons" = "ff71fdf5a6a85eb9f4679329ea710d83879dbda8"
+"ziran/i18n" = "a5251073aee41b76c78d635c6573c1bac3b2e165"
+"ziran/color" = "809f1547c978c4c0c9286f970ae7f9c1f00925c1"
+"ziran/react" = "2f15033889c3da9ed8a062f51cdd756138d80f93"
 "ziran/app" = "latest"
 "ziran/host" = "latest"
-"ziran/mui" = "latest"
+"ziran/mui" = "cbc9ef4d3489412ee0afba8b8a3e8a3d1b7aabb0"
 "ziran/ui" = "4d5b3cd11971b0e00d1c96f2c6bdc9bddc7bcdad"
 
 [services]
 taskmgr = "provider/taskmgr"
 
 [sources]
+"ziran/mui" = "../../../modules/mui"
 "ziran/react" = "../../../modules/react"
 
 [imports]
+"@mui/material" = "ziran/mui/material"
 react = "ziran/react"
 "react-native" = "ziran/react/native"
 "react-dom" = "ziran/react/dom"

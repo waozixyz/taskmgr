@@ -39,9 +39,27 @@ as its Task Manager guest. The TSX uses `react` and `react-native` imports.
 Its native module requests the `taskmgr` Android service. The guest also
 uses the `react` display service for logical viewport sizes.
 
-Apps lists launchable packages. Open starts an app and App info opens the
-Android system page where the user can manage that package. Processes shows
-only the processes Android reports to this app. Performance reports device
-memory, storage, uptime and CPU count, and the hosting process's memory and
-CPU use. One fully occupied core is 100%. These measurements refresh every
-two seconds while the tab is visible unless paused.
+Processes opens first. Filter by name, package, PID or state, select a column
+heading to sort, and tap a row for details. Memory is proportional set size
+(PSS). Android can withhold other processes' PSS. The dash marks an unavailable
+measurement. Performance shows device RAM, storage and uptime alongside the
+hosting app's CPU share across all cores and its PSS. The gauges update every
+two seconds and the ActivityManager report runs on a worker at most once per
+six seconds unless Refresh is pressed. Pause stops automatic updates.
+
+A normal Android app has limited visibility. On a development phone the full
+ActivityManager report requires both DUMP and Usage Access. Run these commands
+for the installed development package, using `xyz.waozi.werkzeug.debug` for the
+embedded version or `xyz.waozi.taskmgr` for the standalone app.
+
+```sh
+package=xyz.waozi.taskmgr
+adb shell pm grant "$package" android.permission.DUMP
+adb shell pm grant "$package" android.permission.PACKAGE_USAGE_STATS
+adb shell appops set "$package" GET_USAGE_STATS allow
+```
+
+Apps lists launchable packages separately. Open launches an app and App info
+opens its Android settings. On Android versions before 14, End task requests a
+background stop after confirmation. Android can restart services. Android 14
+and later require the user to manage other apps from their system settings.

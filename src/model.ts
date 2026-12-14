@@ -194,8 +194,12 @@ export function orderRows(rows: Row[], by: Column, descending: boolean): Row[] {
     return ordering === 0 ? left.pid - right.pid : descending ? -ordering : ordering;
   }
 
+  return mergeRows(rows, compare);
+}
+
+export function mergeRows<T>(rows: T[], compare: (left: T, right: T) => number): T[] {
   for (let span = 1; span < rows.length; span *= 2) {
-    const ordered: Row[] = [];
+    const ordered: T[] = [];
     for (let start = 0; start < rows.length; start += span * 2) {
       const middle = Math.min(start + span, rows.length);
       const end = Math.min(start + span * 2, rows.length);

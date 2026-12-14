@@ -1,4 +1,4 @@
-import { hostedView } from "./android";
+import { standaloneView } from "./android";
 import { systemTheme } from "ziran/mui/system";
 import "ziran/mui/palette.css";
 import "ziran/mui/foundation.css";
@@ -13,7 +13,7 @@ export default (
       style={theme.style()}
       onFrame={(time) => theme.frame(time)}
     >
-      {hostedView()}
+      {standaloneView()}
     </div>
   </window>
 );
