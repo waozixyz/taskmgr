@@ -21,8 +21,8 @@ ui = true
 taskmgr = "provider/taskmgr"
 
 [sources]
-"ziran/mui" = "../../../modules/mui"
-"ziran/react" = "../../../modules/react"
+"ziran/mui" = "../../ziran/modules/mui"
+"ziran/react" = "../../ziran/modules/react"
 
 [imports]
 "@mui/material" = "ziran/mui/material"

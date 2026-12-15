@@ -1,4 +1,4 @@
-ZIRAN ?= ../../../ziran
+ZIRAN ?= ../../ziran/ziran
 BUILD_DIR ?= $(CURDIR)/build
 
 .PHONY: all check linux
@@ -22,4 +22,4 @@ android:
 	ZIRAN_ANDROID_VERSION_CODE=2 ZIRAN_ANDROID_VERSION_NAME=0.2 \
 	ZIRAN_ANDROID_PACKAGE=xyz.waozi.taskmgr \
 	ZIRAN_ANDROID_MANIFEST=$(CURDIR)/packaging/android/AndroidManifest.xml \
-	../../../android/build.sh build $(CURDIR)/src/android-standalone.tsx
+	../../ziran/android/build.sh build $(CURDIR)/src/android-standalone.tsx
