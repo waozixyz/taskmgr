@@ -15,6 +15,7 @@ import type {
   RunningProcess,
   TaskManagerModule
 } from "./mobile";
+import { Snackbar } from "ziran/mui/snackbar";
 import { bytesText, fixed, timeText, mergeRows } from "./model";
 
 const pages = ["Processes", "Performance", "Apps"];
@@ -645,6 +646,14 @@ export const TaskManager = memo(function TaskManager({
       return true;
     });
   });
+  const problem = listing
+    ? ""
+    : data === undefined
+      ? "Android could not read system activity."
+      : (data.error ??
+        (data.inspection
+          ? ""
+          : "Limited to this app. Full reports require DUMP permission and Usage Access."));
   return (
     <Box className="tm-root mui-compact">
       <Box className="tm-bar">
@@ -693,24 +702,24 @@ export const TaskManager = memo(function TaskManager({
           <Tab key={name} value={name} label={name} />
         ))}
       </Tabs>
-      {!listing && data === undefined ? (
-        <Typography component="span" className="tm-empty">
-          Android could not read system activity.
-        </Typography>
-      ) : null}
-      {!listing && data !== undefined && (!data.inspection || data.error || paused) ? (
-        <Typography component="span" className="tm-status">
-          {paused
-            ? "Updates paused"
-            : (data.error ??
-              "Limited to this app. Full reports require DUMP permission and Usage Access.")}
-        </Typography>
-      ) : null}
-      {notice ? (
-        <Typography component="span" className="tm-status">
-          {notice}
-        </Typography>
-      ) : null}
+      <Snackbar
+        id="tm-problem"
+        open={() => problem !== ""}
+        message={() => problem}
+        autoHideDuration={8000}
+      />
+      <Snackbar
+        id="tm-paused"
+        open={() => !listing && data !== undefined && paused}
+        message={() => "Updates paused"}
+      />
+      <Snackbar
+        id="tm-notice"
+        open={() => notice !== ""}
+        message={() => notice}
+        autoHideDuration={6000}
+        onClose={() => setNotice("")}
+      />
       {tab === "Processes" && data !== undefined ? (
         <Box className="tm-gauges">
           <Gauge label={"App CPU"} value={cpu(data)} tone="#008477" />

@@ -1,4 +1,5 @@
 import { close, focus, service, signal, viewport } from "ziran";
+import { Snackbar } from "ziran/mui/snackbar";
 import { Menu } from "ziran/mui/menu";
 import type { MenuItem } from "ziran/mui/menu";
 import { Tabs, TabPanel } from "ziran/mui/tabs";
@@ -50,6 +51,7 @@ const expanded = signal<string[]>([]);
 const dialog = signal("");
 const input = signal("");
 const notice = signal("");
+const readProblem = signal("");
 const visible = signal<Row[]>([]);
 const ending = signal<Process[]>([]);
 let last = 0;
@@ -83,14 +85,15 @@ function refresh(): void {
   last = Date.now();
   const source = command("snapshot");
   if (source === undefined) {
-    notice.value = "Task Manager requires the Linux host provider.";
+    readProblem.value = "Task Manager requires the Linux host provider.";
     return;
   }
   const next = parseSnapshot(source);
   if (next === undefined) {
-    notice.value = source;
+    readProblem.value = source;
     return;
   }
+  readProblem.value = "";
   sample.value = next;
   if (next.commit > commitPeak.value) {
     commitPeak.value = next.commit;
@@ -955,14 +958,27 @@ export function hostedView() {
       <TabPanel tabs="taskmgr-tabs" value="performance" selected={() => active.value}>
         {active.value === "performance" ? Performance() : null}
       </TabPanel>
-      <p className="taskmgr-status" id="taskmgr-status" role="status">
-        {notice.value !== ""
-          ? notice.value
-          : sample.value === undefined
-            ? "Reading system activity…"
-            : `${sample.value.count} processes · CPU ${fixed(sample.value.cpu)}% · Memory ${fixed(ratio(sample.value.memory, sample.value.total))}%${every.value === 0 ? " · Paused" : ""}`}
+      <p className="taskmgr-status" id="taskmgr-status">
+        {sample.value === undefined
+          ? ""
+          : `${sample.value.count} processes · CPU ${fixed(sample.value.cpu)}% · Memory ${fixed(ratio(sample.value.memory, sample.value.total))}%${every.value === 0 ? " · Paused" : ""}`}
       </p>
       <Dialogs />
+      <Snackbar
+        id="taskmgr-read-problem"
+        open={() => readProblem.value !== ""}
+        message={() => readProblem.value}
+        autoHideDuration={8000}
+      />
+      <Snackbar
+        id="taskmgr-notice"
+        open={() => notice.value !== ""}
+        message={() => notice.value}
+        autoHideDuration={6000}
+        onClose={() => {
+          notice.value = "";
+        }}
+      />
     </main>
   );
 }
