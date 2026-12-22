@@ -29,8 +29,10 @@ taskmgr = "provider/taskmgr"
 
 [sources]
 "ziran/app" = "../../ziran/modules/app"
+"ziran/audio" = "../../ziran/modules/audio"
 "ziran/bytes" = "../../ziran/modules/bytes"
 "ziran/color" = "../../ziran/modules/color"
+"ziran/files" = "../../ziran/modules/files"
 "ziran/host" = "../../ziran/modules/host"
 "ziran/i18n" = "../../ziran/modules/i18n"
 "ziran/icons" = "../../ziran/modules/icons"
