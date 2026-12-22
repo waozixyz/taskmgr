@@ -1118,11 +1118,75 @@ static const char *window_command(Monitor *monitor, Window window, int closing) 
   return "ok";
 }
 
-static const char *run(const char *command) {
-  char *args[] = {"/bin/sh", "-c", (char *)command, NULL};
-  return g_spawn_async(NULL, args, NULL, 0, NULL, NULL, NULL, NULL)
-             ? "ok"
-             : "Could not start command";
+static char *run_failure(const char *name, const char *reason) {
+  return g_strdup_printf("Could not start %s: %s", name, reason);
+}
+
+/* Ask the shell about its own syntax and first command. Later commands of a
+ * pipeline or list run after it has started, so they cannot be known here. */
+static char *shell_problem(const char *command) {
+  char *check[] = {"/bin/sh", "-n", "-c", (char *)command, NULL};
+  int status = 0;
+  if (!g_spawn_sync(NULL, check, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL,
+                    NULL, &status, NULL) ||
+      status) {
+    return run_failure(command, "invalid shell syntax");
+  }
+  const char *word = command + strspn(command, " \t\n");
+  for (;;) {
+    size_t name = strspn(word, G_CSET_A_2_Z G_CSET_a_2_z G_CSET_DIGITS "_");
+    size_t length = strcspn(word, " \t\n");
+    if (!name || word[name] != '=' || strcspn(word, "'\"\\$`(") < length) {
+      break;
+    }
+    word += length;
+    word += strspn(word, " \t\n");
+  }
+  size_t length = strcspn(word, " \t\n|&;<>");
+  if (!length || strcspn(word, "'\"\\$`(){}*?[]~=#!") < length) {
+    return NULL;
+  }
+  char *program = g_strndup(word, length);
+  char *find[] = {"/bin/sh", "-c", "command -v \"$1\"", "sh", program, NULL};
+  int found = g_spawn_sync(NULL, find, NULL,
+                           G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                           NULL, NULL, NULL, NULL, &status, NULL) &&
+              !status;
+  char *problem =
+      found ? NULL : run_failure(program, "command not found or not executable");
+  g_free(program);
+  return problem;
+}
+
+/* Start a plain command itself, so a failed exec names its reason. Commands
+ * that use shell syntax go through /bin/sh. Return NULL once it has started. */
+static char *run(const char *command) {
+  char **args = NULL;
+  int shell = strpbrk(command, "|&;<>()$`*?[]#~={}!\n") != NULL;
+  if (shell) {
+    char *problem = shell_problem(command);
+    if (problem) {
+      return problem;
+    }
+    char *line[] = {"/bin/sh", "-c", (char *)command, NULL};
+    args = g_strdupv(line);
+  } else if (!g_shell_parse_argv(command, NULL, &args, NULL)) {
+    return run_failure(command, "invalid shell syntax");
+  }
+  GError *error = NULL;
+  char *problem = NULL;
+  if (!g_spawn_async(NULL, args, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+    const char *reason = error->message;
+    if (g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_NOENT)) {
+      reason = "command not found";
+    } else if (g_error_matches(error, G_SPAWN_ERROR, G_SPAWN_ERROR_ACCES)) {
+      reason = "permission denied";
+    }
+    problem = run_failure(args[0], reason);
+    g_error_free(error);
+  }
+  g_strfreev(args);
+  return problem;
 }
 
 static ZxValue call(ZxRuntime *runtime, void *opaque, ZxValue input) {
@@ -1158,7 +1222,11 @@ static ZxValue call(ZxRuntime *runtime, void *opaque, ZxValue input) {
   } else if (sscanf(text, "close\t%lu%n", &window, &end) == 1 && !text[end]) {
     result = window_command(monitor, window, 1);
   } else if (!strncmp(text, "run\t", 4) && text[4]) {
-    result = run(text + 4);
+    char *problem = run(text + 4);
+    ZxValue reply = zx_utf8(runtime, problem ? problem : "ok");
+    g_free(problem);
+    free(text);
+    return reply;
   }
   free(text);
   return zx_utf8(runtime, result);

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Name the command and the reason when Run New Task cannot start it, and say
+  "Command started." only after it has.
+
 - Pin the shared toast and the settled SDK cohort, and lock the modules the
   Android screen imports.
 
