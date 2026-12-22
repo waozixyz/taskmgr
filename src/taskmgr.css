@@ -118,7 +118,7 @@
 .taskmgr-columns {
   background: var(--mui-surface);
 }
-.taskmgr-columns button,
+.taskmgr .taskmgr-columns button,
 .taskmgr .taskmgr-row-name,
 .taskmgr .taskmgr-chevron {
   appearance: none;

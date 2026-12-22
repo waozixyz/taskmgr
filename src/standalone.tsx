@@ -6,6 +6,7 @@ import "ziran/mui/typography.css";
 import "ziran/mui/controls.css";
 import "ziran/mui/surfaces.css";
 import "ziran/mui/navigation.css";
+import "ziran/mui/platform.css";
 
 runStandalone();
 const appearance = systemTheme();

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Buttons, fields and labels look like the ones of the desktop, without capitals.
+
 - Keep process names readable and values on one line in narrow windows.
 
 - Show CPU use instead of "NaN.NaN%" on systems with a decimal comma.
