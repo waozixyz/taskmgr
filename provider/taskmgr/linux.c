@@ -182,6 +182,12 @@ static Process *sample_processes(Monitor *monitor, size_t *count) {
   return rows;
 }
 
+/* GTK gives the process the system's locale, whose decimal sign may be a comma. */
+static void decimal(FILE *output, double value) {
+  char text[G_ASCII_DTOSTR_BUF_SIZE];
+  fputs(g_ascii_formatd(text, sizeof text, "%.1f", value), output);
+}
+
 static Cpu sample_cpu(void) {
   Cpu cpu = {0};
   FILE *file = fopen("/proc/stat", "r");
@@ -430,7 +436,9 @@ static void drm_process(Drm *drm, int pid, long long elapsed_ms, FILE *output) {
     }
     double percent = drm_client_percent(drm, &client, elapsed_ms);
     if (percent >= 0 && elapsed_ms > 0) {
-      fprintf(output, "g\t%d\t%.1f\n", pid, percent);
+      fprintf(output, "g\t%d\t", pid);
+      decimal(output, percent);
+      fputc('\n', output);
     }
   }
   if (directory) {
@@ -1031,8 +1039,10 @@ static ZxValue snapshot(ZxRuntime *runtime, Monitor *monitor) {
   Cpu cpu = sample_cpu();
   Count elapsed = monitor->cpu.total ? delta(cpu.total, monitor->cpu.total) : 0;
   double percent = elapsed ? 100.0 / elapsed : 0;
-  fprintf(output, "ok\t%.1f\t%.1f", delta(cpu.active, monitor->cpu.active) * percent,
-          delta(cpu.kernel, monitor->cpu.kernel) * percent);
+  fputs("ok\t", output);
+  decimal(output, delta(cpu.active, monitor->cpu.active) * percent);
+  fputc('\t', output);
+  decimal(output, delta(cpu.kernel, monitor->cpu.kernel) * percent);
   memory(output);
   fprintf(output, "\t%ld\t%zu\t%d\n", monitor->cpus, count, getpid());
   memory_details(output);
@@ -1048,8 +1058,10 @@ static ZxValue snapshot(ZxRuntime *runtime, Monitor *monitor) {
     double load = before && before->start == row->start
                       ? delta(row->ticks, before->ticks) * percent * monitor->cpus
                       : 0;
-    fprintf(output, "p\t%d\t%d\t%llu\t%.1f\t%llu\t%llu\t%d\t", row->pid, row->parent,
-            row->start, load, row->ticks / monitor->hz, row->memory, row->threads);
+    fprintf(output, "p\t%d\t%d\t%llu\t", row->pid, row->parent, row->start);
+    decimal(output, load);
+    fprintf(output, "\t%llu\t%llu\t%d\t", row->ticks / monitor->hz, row->memory,
+            row->threads);
     label(output, (unsigned char *)row->name, strlen(row->name));
   }
   free(monitor->previous);

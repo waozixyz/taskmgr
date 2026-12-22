@@ -4,6 +4,8 @@
 
 - Keep process names readable and values on one line in narrow windows.
 
+- Show CPU use instead of "NaN.NaN%" on systems with a decimal comma.
+
 - Name the command and the reason when Run New Task cannot start it, and say
   "Command started." only after it has.
 
