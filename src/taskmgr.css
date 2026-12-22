@@ -79,9 +79,13 @@
 }
 .taskmgr-line p {
   margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
 }
 .taskmgr-line p.taskmgr-name {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .taskmgr-application {
   padding-right: 12px;
@@ -89,10 +93,9 @@
 .taskmgr-pid {
   width: 60px;
   flex: 0 0 auto;
-  white-space: nowrap;
 }
 .taskmgr-cpu {
-  width: 52px;
+  width: 60px;
   flex: 0 0 auto;
 }
 .taskmgr-share {
@@ -104,10 +107,11 @@
   flex: 0 0 auto;
 }
 .taskmgr-memory {
-  width: 78px;
+  width: 76px;
   flex: 0 0 auto;
 }
 .taskmgr-line button {
+  min-width: 0;
   min-height: 0;
   height: 27px;
 }
@@ -123,6 +127,11 @@
   padding: 2px 0;
   text-align: left;
 }
+.taskmgr .taskmgr-columns button {
+  display: flex;
+  justify-content: flex-start;
+  white-space: nowrap;
+}
 .taskmgr-line[data-selected="true"] {
   background: var(--mui-selected);
 }
@@ -136,10 +145,17 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  min-width: 96px;
+  min-width: 0;
   flex: 1 1 0;
 }
 .taskmgr .taskmgr-row-name {
+  display: flex;
+  justify-content: flex-start;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.taskmgr-label {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
@@ -223,4 +239,16 @@
 }
 .taskmgr-kernel {
   background: var(--mui-warning-main);
+}
+/* Names keep their room: the least important columns leave narrow windows. */
+@media (max-width: 480px) {
+  .taskmgr .taskmgr-line .taskmgr-seconds {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .taskmgr .taskmgr-line .taskmgr-pid,
+  .taskmgr .taskmgr-line .taskmgr-share {
+    display: none;
+  }
 }

@@ -445,7 +445,7 @@ function keys(event: KeyEvent): boolean {
   return false;
 }
 
-function processLine(row: Row, child: boolean) {
+export function processLine(row: Row, child: boolean) {
   const many = !child && row.members.length > 1;
   return (
     <div
@@ -467,8 +467,9 @@ function processLine(row: Row, child: boolean) {
             selection.value = row.id;
           }}
         >
-          {row.name}
-          {many ? ` (${row.members.length})` : ""}
+          <span className="taskmgr-label">
+            {many ? `${row.name} (${row.members.length})` : row.name}
+          </span>
         </button>
       </div>
       <p className="taskmgr-pid">{many ? "—" : String(row.pid)}</p>
@@ -544,8 +545,10 @@ function Processes() {
       <div className="taskmgr-line taskmgr-columns">
         {columns.map((item) => (
           <button className={`taskmgr-${item.id}`} onClick={() => sort(item.id)}>
-            {item.label}
-            {column.value === item.id ? (descending.value ? " ▾" : " ▴") : ""}
+            <span className="taskmgr-label">
+              {item.label}
+              {column.value === item.id ? (descending.value ? " ▾" : " ▴") : ""}
+            </span>
           </button>
         ))}
       </div>
@@ -638,7 +641,7 @@ function Applications() {
                         selection.value = id;
                       }}
                     >
-                      {item.name}
+                      <span className="taskmgr-label">{item.name}</span>
                     </button>
                   </div>
                   <p className="taskmgr-pid">{item.pid > 0 ? String(item.pid) : "-"}</p>

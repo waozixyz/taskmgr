@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep process names readable and values on one line in narrow windows.
+
 - Name the command and the reason when Run New Task cannot start it, and say
   "Command started." only after it has.
 
