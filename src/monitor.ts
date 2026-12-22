@@ -8,5 +8,6 @@ NativeModules.TaskManager = createMonitor(service("taskmgr"), (source) => {
   const decoded = parseJson(source);
   return decoded.ok ? decoded.value : undefined;
 });
-export const monitor =
-  TurboModuleRegistry.getEnforcing<TaskManagerModule>("TaskManager");
+export const monitor = TurboModuleRegistry.getEnforcing(
+  "TaskManager"
+) as TaskManagerModule;
