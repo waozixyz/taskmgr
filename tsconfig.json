@@ -1,9 +1,9 @@
 {
-  "extends": "../../ziran/tsconfig.json",
+  "extends": "../../ziran/ziran/tsconfig.json",
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
-    "../../ziran/types/ziran-core.d.ts"
+    "../../ziran/ziran/types/ziran-core.d.ts"
   ],
   "exclude": [
     "modules",
@@ -11,19 +11,19 @@
   ],
   "compilerOptions": {
     "paths": {
-      "@mui/material": ["../../ziran/modules/mui/material.ts"],
-      "ziran/*": ["../../ziran/modules/*"],
+      "@mui/material": ["../../ziran/ziran/modules/mui/material.ts"],
+      "ziran/*": ["../../ziran/ziran/modules/*"],
       "react": [
-        "../../ziran/modules/react/index"
+        "../../ziran/ziran/modules/react/index"
       ],
       "react-native": [
-        "../../ziran/modules/react/native.d.ts"
+        "../../ziran/ziran/modules/react/native.d.ts"
       ],
       "react-dom": [
-        "../../ziran/modules/react/dom"
+        "../../ziran/ziran/modules/react/dom"
       ],
       "react-dom/client": [
-        "../../ziran/modules/react/client"
+        "../../ziran/ziran/modules/react/client"
       ]
     }
   }
