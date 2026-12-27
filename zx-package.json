@@ -11,8 +11,8 @@
   "dependencies": {
     "ziran/app": "3bdeacced203c5457c2e40cb97b7bf3c39714ae7",
     "ziran/host": "e9fa689875d4434600d758bef6bbf9cda6f6a040",
-    "ziran/mui": "d66ab02e73f43ee65b6be55fded7220850d0c56e",
-    "ziran/ui": "f366d1b551ee46e59784caffd26eb04f1d112f7e"
+    "ziran/mui": "fd2fde78babad87cd83c13595c96c6707da65261",
+    "ziran/ui": "43e1fcc47c3cf12137d36db41bf2f57611ec3778"
   },
   "hosts": {
     "service": "provider/taskmgr/service.json",
