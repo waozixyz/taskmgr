@@ -519,6 +519,12 @@ typedef struct {
   unsigned long long total, free, used;
 } NvmlMemory;
 
+// nvmlMemory_v2_t separates driver-reserved pages from allocated VRAM.
+typedef struct {
+  unsigned version;
+  unsigned long long total, reserved, free, used;
+} NvmlMemoryV2;
+
 typedef struct {
   int (*init)(void);
   int (*count)(unsigned *);
@@ -527,6 +533,7 @@ typedef struct {
   int (*pci)(void *, NvmlPci *);
   int (*rates)(void *, NvmlUtilization *);
   int (*memory)(void *, NvmlMemory *);
+  int (*memory_v2)(void *, NvmlMemoryV2 *);
 } Nvml;
 
 static int nvml_load(Nvml *nvml) {
@@ -552,6 +559,8 @@ static int nvml_load(Nvml *nvml) {
       return 0;
     }
   }
+  // Older NVIDIA drivers expose only the original memory query.
+  *(void **)&nvml->memory_v2 = dlsym(library, "nvmlDeviceGetMemoryInfo_v2");
   return nvml->init() == 0;
 }
 
@@ -624,13 +633,21 @@ static int gpu_helper(void) {
       if (pci_ok[i]) {
         long long busy = -1, used = -1, size = -1;
         NvmlUtilization rates;
-        NvmlMemory memory;
         if (!nvml.rates(devices[i], &rates)) {
           busy = rates.gpu;
         }
-        if (!nvml.memory(devices[i], &memory) && memory.total) {
-          used = (long long)memory.used;
-          size = (long long)memory.total;
+        if (nvml.memory_v2) {
+          NvmlMemoryV2 memory = {.version = sizeof(NvmlMemoryV2) | (2u << 24)};
+          if (!nvml.memory_v2(devices[i], &memory) && memory.total) {
+            used = (long long)memory.used;
+            size = (long long)memory.total;
+          }
+        } else {
+          NvmlMemory memory;
+          if (!nvml.memory(devices[i], &memory) && memory.total) {
+            used = (long long)memory.used;
+            size = (long long)memory.total;
+          }
         }
         fprintf(output, "D %u %u %u ", pci[i].domain, pci[i].bus, pci[i].device);
         helper_number(output, busy);

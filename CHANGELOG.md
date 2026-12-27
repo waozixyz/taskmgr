@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- NVIDIA memory usage excludes driver reservations on systems with NVML v2 memory counters.
+
 - Buttons, fields and labels look like the ones of the desktop, without capitals.
 
 - Keep process names readable and values on one line in narrow windows.
