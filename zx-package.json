@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "ziran/app": "3bdeacced203c5457c2e40cb97b7bf3c39714ae7",
-    "ziran/host": "5b43b0808d9648739398b7488bb63810262cb74a",
-    "ziran/mui": "a3a691be073eafa2eab12006402994782e2c601b",
-    "ziran/ui": "da76c91eb49c11410bd3015d768908a03a3ea279"
+    "ziran/host": "60f478b5791e978aec55e9ca0c1017cf6b1b5a5c",
+    "ziran/mui": "ab366d37f7698625c9b2cc70839a5b5b0342e8ff",
+    "ziran/ui": "0f961c3a246eb0f034e4c870d5a12f2de9986ca9"
   },
   "hosts": {
     "service": "provider/taskmgr/service.json",
